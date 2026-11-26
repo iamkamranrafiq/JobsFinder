@@ -43,6 +43,9 @@ internal sealed class FixtureSite : IAsyncDisposable
 
     public ConcurrentDictionary<string, string> Redirects { get; } = new();
 
+    /// <summary>Path to a status to answer with while still sending its page, so that the browser draws the form.</summary>
+    public ConcurrentDictionary<string, int> Statuses { get; } = new();
+
     public IReadOnlyList<Hit> Hits => [.. _hits];
 
     public IReadOnlyList<string> WebSocketMessages => [.. _messages];
@@ -135,6 +138,11 @@ internal sealed class FixtureSite : IAsyncDisposable
 
         if (Pages.TryGetValue(path, out var body))
         {
+            if (Statuses.TryGetValue(path, out var status))
+            {
+                context.Response.StatusCode = status;
+            }
+
             context.Response.ContentType = path.EndsWith(".js", StringComparison.Ordinal)
                 ? "text/javascript"
                 : "text/html; charset=utf-8";
