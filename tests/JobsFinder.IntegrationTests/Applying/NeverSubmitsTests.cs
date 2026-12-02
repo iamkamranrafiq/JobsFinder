@@ -127,7 +127,8 @@ public sealed class NeverSubmitsTests(ApiFactory factory)
                 return (
                     FixturePages.NewBoard(
                         """<div><label for="colour">Favourite colour</label><input id="colour" type="text"></div>""",
-                        "document.getElementById('email').addEventListener('input', () => { const c = document.getElementById('colour'); setInterval(() => { c.value = c.value ? '' : 'blue'; }, 150); }, { once: true });"),
+                        // A count, not a toggle: two readings far apart on a slow host must not see the same value by chance.
+                        "document.getElementById('email').addEventListener('input', () => { const c = document.getElementById('colour'); let n = 0; setInterval(() => { c.value = `blue ${n++}`; }, 100); }, { once: true });"),
                     (ApplyRunStatus.Failed, ApplyReason.TimedOut),
                     true);
             case "Failed(BrowserError)":
