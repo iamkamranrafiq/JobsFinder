@@ -202,6 +202,12 @@ internal sealed class PlaywrightAutomationService(BrowserSettings settings) : IB
         EnsureAllowed(page.Url);
         if (response is null || response.Status >= 400)
         {
+            // A bot check or a sign-in page often comes with an error status (F0.3-AC3, BR3). Loading it again would not help.
+            if (response is not null && await HandOffOnErrorPageAsync(page, cancellationToken) is { } handOff)
+            {
+                throw new BrowserAutomationException(handOff);
+            }
+
             var status = response?.Status ?? 0;
             throw new BrowserAutomationException(
                 ApplyReason.PageLoad,
@@ -215,14 +221,40 @@ internal sealed class PlaywrightAutomationService(BrowserSettings settings) : IB
         timeout.CancelAfter(settings.FormTimeout);
         try
         {
-            while (!await GreenhouseForm.IsPresentAsync(page).WaitAsync(timeout.Token))
+            while (true)
             {
+                var (found, handOff) = await GreenhouseForm.InspectAsync(page).WaitAsync(timeout.Token);
+                if (found)
+                {
+                    // A hand-off on a page with a form is reported by the session, which photographs the page first.
+                    return;
+                }
+
+                if (handOff is { } reason)
+                {
+                    // No form to show, and none will come: a bot check or a sign-in page (F0.3-AC3, BR3).
+                    throw new BrowserAutomationException(reason);
+                }
+
                 await Task.Delay(PollInterval, timeout.Token);
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new BrowserAutomationException(ApplyReason.FormNotRecognised);
+        }
+    }
+
+    /// <summary>Only reads the page that arrived; a page that cannot be read is no hand-off.</summary>
+    private static async Task<ApplyReason?> HandOffOnErrorPageAsync(IPage page, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await GreenhouseForm.InspectAsync(page).WaitAsync(cancellationToken)).HandOff;
+        }
+        catch (PlaywrightException)
+        {
+            return null;
         }
     }
 

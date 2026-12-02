@@ -56,6 +56,8 @@ internal sealed class FakeFormSession(params FormStep[] steps) : IFormSession
 
     public Exception? CaptureError { get; set; }
 
+    public int NextCalls { get; private set; }
+
     public async Task<FormStep> ReadStepAsync(CancellationToken cancellationToken)
     {
         if (Hangs)
@@ -90,6 +92,7 @@ internal sealed class FakeFormSession(params FormStep[] steps) : IFormSession
 
     public Task<bool> GoToNextStepAsync(CancellationToken cancellationToken)
     {
+        NextCalls++;
         if (Moves && _step < steps.Length - 1)
         {
             _step++;
@@ -122,4 +125,7 @@ internal static class Form
     public static FormStep Final(params FormField[] fields) => new(fields, FormStepEnd.Final);
 
     public static FormStep WithNext(params FormField[] fields) => new(fields, FormStepEnd.Next);
+
+    /// <summary>A step with a CAPTCHA or a login wall on it. The session gives no fields for such a page.</summary>
+    public static FormStep HandOff(ApplyReason reason, FormStepEnd end = FormStepEnd.Final) => new([], end, reason);
 }

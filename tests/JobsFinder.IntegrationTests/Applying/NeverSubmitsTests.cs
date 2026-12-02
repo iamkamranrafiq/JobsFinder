@@ -26,6 +26,8 @@ public sealed class NeverSubmitsTests(ApiFactory factory)
         "Prepared, multi-step",
         "NeedsYou(UnknownField)",
         "NeedsYou(CvNotAttached)",
+        "NeedsYou(Captcha)",
+        "NeedsYou(LoginWall)",
         "Failed(PageLoad)",
         "Failed(UrlNotAllowed)",
         "Failed(FormNotRecognised)",
@@ -101,6 +103,19 @@ public sealed class NeverSubmitsTests(ApiFactory factory)
                         $"""<form id="application-form" method="post" action="/submit"><label for="email">Email</label><input id="email">{FixturePages.Submit}</form>"""),
                     (ApplyRunStatus.NeedsYou, ApplyReason.CvNotAttached),
                     true);
+            case "NeedsYou(Captcha)":
+                // JF-10: the form is handed out, and nothing on it is touched.
+                return (
+                    FixturePages.NewBoard("""<div class="g-recaptcha" data-sitekey="k"></div>"""),
+                    (ApplyRunStatus.NeedsYou, ApplyReason.Captcha),
+                    true);
+            case "NeedsYou(LoginWall)":
+                // JF-10: a sign-in page with its own submit button; no form is handed out.
+                return (
+                    FixturePages.Page(
+                        $"""<form id="login" method="post" action="/submit"><label for="pass">Password</label><input id="pass" type="password">{FixturePages.Submit}</form>"""),
+                    (ApplyRunStatus.NeedsYou, ApplyReason.LoginWall),
+                    false);
             case "Failed(PageLoad)":
                 // The form is drawn, but the page answered 500 on every attempt.
                 host.Site.Statuses[ApplyHost.JobPath] = 500;

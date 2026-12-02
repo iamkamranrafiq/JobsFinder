@@ -103,7 +103,8 @@ public sealed class SeenByAPersonTests(ApiFactory factory)
         var open = run.Fields.Where(f => f is { Required: true, Outcome: ApplyFieldOutcome.NeedsHuman }).ToList();
         Assert.NotEmpty(open);
         Assert.Contains(open, f => f.Label.Contains(asked, StringComparison.Ordinal));
-        Assert.All(open, f => Assert.True(f.Label.Length == 0 || f.Label.Contains(asked, StringComparison.Ordinal), f.Label));
+        // A control the page gives no name at all is recorded as "(no label)" (JF-10, F0.3-AC2), never with an empty label.
+        Assert.All(open, f => Assert.True(f.Label == FormText.NoLabel || f.Label.Contains(asked, StringComparison.Ordinal), f.Label));
         Assert.Equal(string.Empty, host.Spy.Values["x"]);
         Assert.Equal("https://github.com/zelda-quillfeather", host.Spy.Values["gh"]);
         Assert.True(run.CvAttached);

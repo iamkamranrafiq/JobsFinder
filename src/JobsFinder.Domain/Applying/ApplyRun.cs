@@ -66,11 +66,30 @@ public sealed class ApplyRun
         return run;
     }
 
+    /// <summary>
+    /// A run that stopped at a page the candidate has to deal with: a CAPTCHA or a login wall (F0.3-AC3, BR3). It takes
+    /// precedence over open fields, which stay recorded.
+    /// </summary>
+    public static ApplyRun HandedOff(ApplyRunFacts facts, ApplyReason reason)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+
+        if (!ApplyReasons.IsHandOff(reason))
+        {
+            throw new DomainException($"{reason} is not a hand-off.");
+        }
+
+        var run = Create(facts);
+        run.Status = ApplyRunStatus.NeedsYou;
+        run.Reason = reason;
+        return run;
+    }
+
     public static ApplyRun Failed(ApplyRunFacts facts, ApplyReason reason)
     {
         ArgumentNullException.ThrowIfNull(facts);
 
-        if (reason is ApplyReason.UnknownField or ApplyReason.CvNotAttached)
+        if (reason is ApplyReason.UnknownField or ApplyReason.CvNotAttached || ApplyReasons.IsHandOff(reason))
         {
             throw new DomainException($"{reason} is not a failure.");
         }

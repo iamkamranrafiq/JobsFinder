@@ -7,7 +7,8 @@ namespace JobsFinder.Application.Applying;
 public interface IBrowserAutomationService
 {
     /// <summary>
-    /// Loads the page once (no retries) and finds its application form. Throws <see cref="BrowserAutomationException"/>.
+    /// Loads the page once (no retries) and finds its application form. Throws <see cref="BrowserAutomationException"/>,
+    /// also when the page shows a CAPTCHA or a login wall instead of a form.
     /// The returned session can no longer reach the network, so nothing that is filled in can leave the browser.
     /// </summary>
     Task<IFormSession> OpenAsync(Uri applyUrl, CancellationToken cancellationToken);
@@ -117,7 +118,16 @@ public sealed record FormField(
 
 /// <param name="Fields">The visible fields of the step.</param>
 /// <param name="End">How the step ends.</param>
-public sealed record FormStep(IReadOnlyList<FormField> Fields, FormStepEnd End);
+/// <param name="HandOff">
+/// Set when the page has a CAPTCHA or a login wall (F0.3-AC3, BR3): <see cref="ApplyReason.Captcha"/> or
+/// <see cref="ApplyReason.LoginWall"/>, nothing else. The run stops there and does nothing more on the page.
+/// </param>
+public sealed record FormStep(IReadOnlyList<FormField> Fields, FormStepEnd End, ApplyReason? HandOff = null)
+{
+    public ApplyReason? HandOff { get; } = HandOff is not { } reason || ApplyReasons.IsHandOff(reason)
+        ? HandOff
+        : throw new ArgumentException($"{reason} is not a hand-off.", nameof(HandOff));
+}
 
 public enum FormStepEnd
 {
@@ -135,8 +145,9 @@ public enum FormStepEnd
 }
 
 /// <summary>
-/// The browser could not do its part. It carries no inner exception and no page or browser text: those can contain
-/// values that were filled in.
+/// The browser could not do its part, or found while opening a page the candidate has to deal with (a hand-off reason,
+/// see <see cref="ApplyReasons.IsHandOff"/>; never transient). It carries no inner exception and no page or browser text:
+/// those can contain values that were filled in.
 /// </summary>
 public sealed class BrowserAutomationException(ApplyReason reason, bool isTransient = false)
     : Exception($"Browser automation failed: {reason}.")

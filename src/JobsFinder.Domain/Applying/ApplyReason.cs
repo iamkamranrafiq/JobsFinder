@@ -31,4 +31,16 @@ public enum ApplyReason
 
     /// <summary>The browser stopped working during the run.</summary>
     BrowserError = 9,
+
+    /// <summary>NeedsYou: the page has a CAPTCHA. It is never solved or worked around (F0.3-AC3).</summary>
+    Captcha = 10,
+
+    /// <summary>NeedsYou: the page asks the candidate to sign in (F0.3-BR3).</summary>
+    LoginWall = 11,
+}
+
+public static class ApplyReasons
+{
+    /// <summary>A page the candidate has to deal with themselves (F0.3-BR3); the run stops there.</summary>
+    public static bool IsHandOff(ApplyReason reason) => reason is ApplyReason.Captcha or ApplyReason.LoginWall;
 }

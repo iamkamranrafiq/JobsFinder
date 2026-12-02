@@ -37,8 +37,9 @@ public sealed class ApplySettings
 
 /// <summary>
 /// Fills a Greenhouse form from the active profile and stores the outcome with a screenshot per step (F0.3-AC1, BR2).
-/// DryRun only: it stops on the final step, before submit. Every outcome, also a failed one, is a stored run; an error
-/// result means there was nothing to run. A cancelled call stores nothing.
+/// DryRun only: it stops on the final step, before submit. A CAPTCHA or a login wall stops it where it is found, and
+/// nothing more is done on that page (F0.3-AC3, BR3). Every outcome, also a failed one, is a stored run; an error result
+/// means there was nothing to run. A cancelled call stores nothing.
 /// </summary>
 public sealed partial class PrepareApplicationHandler(
     IJobPostingRepository postings,
@@ -106,9 +107,19 @@ public sealed partial class PrepareApplicationHandler(
         try
         {
             await using var session = await OpenWithRetriesAsync(posting.ApplyUrl, budget.Token);
-            var reachedEnd = await FillStepsAsync(session, facts, cv, progress, budget.Token);
+            var end = await FillStepsAsync(session, facts, cv, progress, budget.Token);
             var ended = progress.ToFacts(timeProvider.GetUtcNow());
-            return reachedEnd ? ApplyRun.Completed(ended) : ApplyRun.StoppedAtUnknownField(ended);
+            return end switch
+            {
+                { HandOff: { } handOff } => ApplyRun.HandedOff(ended, handOff),
+                { ReachedFinalStep: true } => ApplyRun.Completed(ended),
+                _ => ApplyRun.StoppedAtUnknownField(ended),
+            };
+        }
+        catch (BrowserAutomationException e) when (ApplyReasons.IsHandOff(e.Reason))
+        {
+            // Found while opening, before anything was typed.
+            return ApplyRun.HandedOff(progress.ToFacts(timeProvider.GetUtcNow()), e.Reason);
         }
         catch (BrowserAutomationException e)
         {
@@ -129,15 +140,18 @@ public sealed partial class PrepareApplicationHandler(
             {
                 return await browser.OpenAsync(url, cancellationToken);
             }
-            catch (BrowserAutomationException e) when (e.IsTransient && attempt < settings.RetryDelays.Count)
+            catch (BrowserAutomationException e) when (e.IsTransient && !ApplyReasons.IsHandOff(e.Reason) && attempt < settings.RetryDelays.Count)
             {
                 await Task.Delay(settings.RetryDelays[attempt], cancellationToken);
             }
         }
     }
 
-    /// <summary>True when the final step was filled; false when a required field without an answer blocks the way.</summary>
-    private async Task<bool> FillStepsAsync(
+    /// <summary>
+    /// How the steps ended: on the final step, at a required field without an answer that blocks the way, or at a page the
+    /// candidate has to deal with.
+    /// </summary>
+    private async Task<StepsOutcome> FillStepsAsync(
         IFormSession session,
         IReadOnlyList<EvidenceValue> facts,
         CvFileDto cv,
@@ -149,6 +163,12 @@ public sealed partial class PrepareApplicationHandler(
         {
             var form = await session.ReadStepAsync(cancellationToken);
             progress.StepCount = step;
+            if (form.HandOff is { } found)
+            {
+                // F0.3-AC3: nothing on this page is filled, chosen or clicked; it is only photographed as it is.
+                await CaptureAsFoundAsync(session, progress, cancellationToken);
+                return StepsOutcome.HandedOff(found);
+            }
 
             var first = progress.Fields.Count;
             foreach (var plan in FieldMapper.Map(form.Fields, facts, asked))
@@ -158,6 +178,14 @@ public sealed partial class PrepareApplicationHandler(
 
             // Answers can change a page: the step is judged as it is now, not as it was before it was filled.
             var now = await CaptureAtRestAsync(session, progress, cancellationToken);
+
+            // Shown only after the step was filled: the answers and the screenshot are kept, and nothing more is done on
+            // the page. Such a step is read without its fields, so it is not compared with the step as it was.
+            if (now.HandOff is { } appeared)
+            {
+                return StepsOutcome.HandedOff(appeared);
+            }
+
             NoteChanges(form, now, first, progress);
             foreach (var lost in await session.FindLostAnswersAsync(cancellationToken))
             {
@@ -167,14 +195,14 @@ public sealed partial class PrepareApplicationHandler(
             asked.UnionWith(form.Fields.Concat(now.Fields).Select(FieldMapper.QuestionOf).OfType<string>());
             if (now.End == FormStepEnd.Final)
             {
-                return true;
+                return StepsOutcome.FinalStep;
             }
 
             if (now.End != FormStepEnd.Next || !await session.GoToNextStepAsync(cancellationToken))
             {
                 // A page usually refuses to move on because of a field that was left open.
                 return ApplyRun.HasOpenField(progress.Fields)
-                    ? false
+                    ? StepsOutcome.BlockedByOpenField
                     : throw new BrowserAutomationException(ApplyReason.StepNotReached);
             }
         }
@@ -203,6 +231,23 @@ public sealed partial class PrepareApplicationHandler(
         throw new BrowserAutomationException(ApplyReason.StepNotReached);
     }
 
+    /// <summary>
+    /// One screenshot of a step that is handed to the candidate, without waiting for it to come to rest. A page that cannot
+    /// be photographed is still handed off, without a screenshot.
+    /// </summary>
+    private static async Task CaptureAsFoundAsync(IFormSession session, Progress progress, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var jpeg = await session.CaptureAsync(cancellationToken);
+            progress.Screenshots.Add(ApplyScreenshot.Create(progress.RunId, progress.StepCount, jpeg));
+        }
+        catch (BrowserAutomationException e) when (e.Reason == ApplyReason.Screenshot)
+        {
+            // The hand-off is what the candidate needs to know; a missing picture does not change it.
+        }
+    }
+
     private async Task<FormStep> ReadAtRestAsync(IFormSession session, CancellationToken cancellationToken)
     {
         var started = timeProvider.GetTimestamp();
@@ -229,7 +274,7 @@ public sealed partial class PrepareApplicationHandler(
     }
 
     private static bool IsSame(FormStep a, FormStep b) =>
-        a.End == b.End && a.Fields.Select(f => (f.Key, f.Required, f.State)).SequenceEqual(b.Fields.Select(f => (f.Key, f.Required, f.State)));
+        a.End == b.End && a.HandOff == b.HandOff && a.Fields.Select(f => (f.Key, f.Required, f.State)).SequenceEqual(b.Fields.Select(f => (f.Key, f.Required, f.State)));
 
     /// <summary>Compares the step with how it was before it was filled. What is different needs the candidate.</summary>
     private static void NoteChanges(FormStep before, FormStep now, int first, Progress progress)
@@ -302,6 +347,15 @@ public sealed partial class PrepareApplicationHandler(
                 progress.StepCount, field.Label, field.Required, NeedsHumanReason.NotCleared),
             _ => ApplyFieldResult.NeedsHuman(progress.StepCount, field.Label, field.Required, NeedsHumanReason.NotApplied),
         };
+    }
+
+    private sealed record StepsOutcome(bool ReachedFinalStep, ApplyReason? HandOff)
+    {
+        public static StepsOutcome FinalStep { get; } = new(true, null);
+
+        public static StepsOutcome BlockedByOpenField { get; } = new(false, null);
+
+        public static StepsOutcome HandedOff(ApplyReason reason) => new(false, reason);
     }
 
     /// <summary>What a run has done so far; kept outside the session so that a failure does not lose it.</summary>

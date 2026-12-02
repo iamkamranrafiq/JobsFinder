@@ -50,6 +50,47 @@ public sealed class ApplyRunTests
         Assert.Throws<DomainException>(() => ApplyRun.Failed(Facts(Filled) with { StepCount = -1 }, ApplyReason.PageLoad));
     }
 
+    [Theory]
+    [InlineData(ApplyReason.Captcha)]
+    [InlineData(ApplyReason.LoginWall)]
+    [Trait("REQ", "F0.3-AC3")]
+    [Trait("REQ", "F0.3-BR3")]
+    public void HandedOff_CaptchaOrLoginWall_IsNeedsYouWithReasonAndKeepsOpenFields_F0_3_AC3(ApplyReason reason)
+    {
+        var run = ApplyRun.HandedOff(Facts(Filled, Open), reason);
+
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)reason), (run.Status, run.Reason));
+        Assert.Equal([Filled, Open], run.Fields);
+    }
+
+    [Fact]
+    [Trait("REQ", "F0.3-AC3")]
+    public void HandedOff_WhileOpening_NeedsNoStep_F0_3_AC3() =>
+        Assert.Equal(0, ApplyRun.HandedOff(Facts() with { StepCount = 0 }, ApplyReason.Captcha).StepCount);
+
+    [Theory]
+    [InlineData(ApplyReason.UnknownField)]
+    [InlineData(ApplyReason.CvNotAttached)]
+    [InlineData(ApplyReason.PageLoad)]
+    [InlineData(ApplyReason.FormNotRecognised)]
+    [Trait("REQ", "F0.3-BR3")]
+    public void HandedOff_ReasonThatIsNoHandOff_Throws_F0_3_BR3(ApplyReason reason) =>
+        Assert.Throws<DomainException>(() => ApplyRun.HandedOff(Facts(Filled), reason));
+
+    [Theory]
+    [InlineData(ApplyReason.Captcha)]
+    [InlineData(ApplyReason.LoginWall)]
+    [Trait("REQ", "F0.3-BR3")]
+    public void Failed_HandOffReason_Throws_F0_3_BR3(ApplyReason reason) =>
+        Assert.Throws<DomainException>(() => ApplyRun.Failed(Facts(Filled), reason));
+
+    [Fact]
+    [Trait("REQ", "F0.3-BR3")]
+    public void IsHandOff_OnlyCaptchaAndLoginWall_F0_3_BR3() =>
+        Assert.Equal(
+            [ApplyReason.Captcha, ApplyReason.LoginWall],
+            Enum.GetValues<ApplyReason>().Where(ApplyReasons.IsHandOff));
+
     [Fact]
     public void Screenshot_EmptyTooLargeOrNowhere_Throws_F0_3_AC1()
     {
