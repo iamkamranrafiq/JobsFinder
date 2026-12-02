@@ -60,6 +60,7 @@ public sealed class ApplyRunTests
     }
 
     [Fact]
+    [Trait("REQ", "F0.3-BR1")]
     public void Status_HasNoSubmittedState_F0_3_AC1() =>
         Assert.Equal(["Prepared", "NeedsYou", "Failed"], Enum.GetNames<ApplyRunStatus>());
 

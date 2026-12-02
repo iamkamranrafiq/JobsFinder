@@ -19,7 +19,8 @@ namespace JobsFinder.IntegrationTests.Applying;
 
 /// <summary>
 /// The real handler, database and Chromium against a <see cref="FixtureSite"/>, with a made-up profile and CV.
-/// Disposing checks, for every test, that nothing was sent to the site after it was cut off and that it was only read.
+/// Disposing checks, for every test, that nothing was sent to the site after it was cut off, that it was only read, and
+/// that no submit control was clicked (<see cref="SubmitWatch"/>).
 /// </summary>
 internal sealed class ApplyHost : IAsyncDisposable
 {
@@ -140,6 +141,9 @@ internal sealed class ApplyHost : IAsyncDisposable
     {
         await _factory.DisposeAsync();
         Spy.AssertNothingWasSentOnceOpen();
+
+        // F0.3-AC4: whatever the outcome, the applier never clicked a submit control or pressed Enter in the form.
+        Assert.Empty(Spy.Watch.SubmitEvents);
         await Site.DisposeAsync();
 
         // A worker may open a WebSocket while the page loads, when there is nothing to send yet; the gate cuts it.

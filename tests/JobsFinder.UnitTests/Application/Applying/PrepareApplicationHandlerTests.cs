@@ -144,6 +144,9 @@ public sealed class PrepareApplicationHandlerTests
     [InlineData(ApplyReason.FormNotRecognised)]
     [InlineData(ApplyReason.BrowserUnavailable)]
     [Trait("REQ", "F0.3-EdgePageLoad")]
+
+    // F0.3-AC4 for BrowserUnavailable: no browser and no session, so nothing exists that could be clicked.
+    [Trait("REQ", "F0.3-AC4")]
     public async Task HandleAsync_FailureThatWillNotPass_IsNotRetried_F0_3_EdgePageLoad(ApplyReason reason)
     {
         var browser = new FakeBrowser(new FakeFormSession());

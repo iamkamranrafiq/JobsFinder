@@ -22,6 +22,12 @@ internal sealed class BrowserSpy(FixtureSite site)
     /// <summary>References of the values that were typed, whether or not the page kept them.</summary>
     public List<string> Typed { get; } = [];
 
+    /// <summary>F0.3-AC4: attached to every page as soon as it is handed out, before anything is typed.</summary>
+    public SubmitWatch Watch { get; } = new();
+
+    /// <summary>Runs once, just before the first value is typed; for tests that end a run from outside.</summary>
+    public Func<IPage, Task>? OnFirstFill { get; set; }
+
     private FixtureSite Site => site;
 
     public IBrowserAutomationService Wrap(PlaywrightAutomationService inner) => new Service(this, inner);
@@ -56,9 +62,19 @@ internal sealed class BrowserSpy(FixtureSite site)
         {
             spy.OpenCalls++;
             var session = (PlaywrightFormSession)await inner.OpenAsync(applyUrl, cancellationToken);
+            try
+            {
+                await spy.Watch.AttachAsync(session.Page, cancellationToken);
 
-            // What was sent just before the cut may still be on its way to the server's counter.
-            await Task.Delay(100, cancellationToken);
+                // What was sent just before the cut may still be on its way to the server's counter.
+                await Task.Delay(100, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                await session.DisposeAsync();
+                throw;
+            }
+
             return new Session(spy, session, spy.Site.Hits.Count);
         }
     }
@@ -67,10 +83,16 @@ internal sealed class BrowserSpy(FixtureSite site)
     {
         public Task<FormStep> ReadStepAsync(CancellationToken cancellationToken) => inner.ReadStepAsync(cancellationToken);
 
-        public Task<FieldApplyResult> FillAsync(string fieldId, EvidenceValue value, CancellationToken cancellationToken)
+        public async Task<FieldApplyResult> FillAsync(string fieldId, EvidenceValue value, CancellationToken cancellationToken)
         {
+            if (spy.OnFirstFill is { } onFirstFill)
+            {
+                spy.OnFirstFill = null;
+                await onFirstFill(inner.Page);
+            }
+
             spy.Typed.Add(value.Reference);
-            return inner.FillAsync(fieldId, value, cancellationToken);
+            return await inner.FillAsync(fieldId, value, cancellationToken);
         }
 
         public Task<FieldApplyResult> SelectOptionAsync(string fieldId, EvidenceValue value, CancellationToken cancellationToken) =>
