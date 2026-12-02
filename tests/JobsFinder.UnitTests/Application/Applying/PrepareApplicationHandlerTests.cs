@@ -442,6 +442,28 @@ public sealed class PrepareApplicationHandlerTests
         Assert.Equal(1, session.NextCalls);
     }
 
+    [Theory]
+    [InlineData(ApplyReason.Captcha)]
+    [InlineData(ApplyReason.LoginWall)]
+    [Trait("REQ", "F0.3-AC3")]
+    [Trait("REQ", "F0.3-BR3")]
+    public async Task HandleAsync_HandOffAfterFillingCannotBePhotographed_IsStillHandedOff_F0_3_AC3(ApplyReason reason)
+    {
+        var session = new FakeFormSession(Form.WithNext(Email, Cv), Form.Final(Email))
+        {
+            Later = { [0] = () => Form.HandOff(reason, FormStepEnd.Next) },
+            CaptureError = new BrowserAutomationException(ApplyReason.Screenshot),
+        };
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)reason), (run.Status, run.Reason));
+        Assert.Empty(_runs.Screenshots);
+        Assert.Equal(0, session.NextCalls);
+        Assert.Equal("ada@example.com", session.Filled["Email"]);
+    }
+
     [Fact]
     [Trait("REQ", "F0.3-AC3")]
     public async Task HandleAsync_CaptchaPageCannotBePhotographed_IsStillHandedOff_F0_3_AC3()

@@ -219,6 +219,14 @@ public sealed partial class PrepareApplicationHandler(
         for (var attempt = 0; attempt < MaxCaptures; attempt++)
         {
             var settled = await ReadAtRestAsync(session, cancellationToken);
+
+            // A CAPTCHA or login wall that appeared after filling: a failed screenshot must not hide the hand-off (D3).
+            if (settled.HandOff is not null)
+            {
+                await CaptureAsFoundAsync(session, progress, cancellationToken);
+                return settled;
+            }
+
             var jpeg = await session.CaptureAsync(cancellationToken);
             var now = await session.ReadStepAsync(cancellationToken);
             if (IsSame(settled, now))
