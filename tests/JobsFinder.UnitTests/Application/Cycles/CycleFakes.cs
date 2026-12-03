@@ -39,9 +39,15 @@ internal sealed class StageRecordingUnitOfWork(FakeCycleRepository cycles) : IUn
 {
     public List<(CycleStatus Status, CycleStage Stage)> Saves { get; } = [];
 
+    /// <summary>Runs after each save, with how many saves there have been; e.g. stops the worker between two saves.</summary>
+    public Action<int>? AfterSave { get; set; }
+
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken)
     {
+        // As EF does: a save with a cancelled token stores nothing.
+        cancellationToken.ThrowIfCancellationRequested();
         Saves.AddRange(cycles.Cycles.Select(c => (c.Status, c.Stage)));
+        AfterSave?.Invoke(Saves.Count);
         return Task.FromResult(1);
     }
 }

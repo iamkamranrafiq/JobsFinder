@@ -73,7 +73,10 @@ function setup(options: {
   TestBed.configureTestingModule({
     providers: [
       CycleStore,
-      { provide: CyclesApi, useValue: { get, run, screenshotUrl: () => '' } },
+      {
+        provide: CyclesApi,
+        useValue: { get, run, screenshotUrl: (id: string, step: number) => `/shots/${id}/${step}` },
+      },
       {
         provide: CvApi,
         useValue: { getActive: options.active ?? (() => of(cv)), upload: () => of(cv) },
@@ -104,10 +107,23 @@ describe('CycleStore', () => {
     expect(store.cycle()?.status).toBe('Prepared');
     expect(store.final()).toBe(true);
     expect(store.reasonText()).toBeNull();
+    // The page shows the screenshots through the store; it never builds API URLs itself.
+    expect(store.screenshots()).toEqual([{ step: 1, url: '/shots/c1/1' }]);
 
     await vi.advanceTimersByTimeAsync(CYCLE_POLL_INTERVAL_MS * 5);
     expect(get).toHaveBeenCalledTimes(2);
     expect(store.canRun()).toBe(true);
+  });
+
+  it('F0.4-AC1 has no screenshots before the cycle has a run', async () => {
+    const { store } = setup({ answers: [() => of(running)] });
+    expect(store.screenshots()).toEqual([]);
+    store.pick(posting);
+
+    store.run();
+    await vi.advanceTimersByTimeAsync(CYCLE_POLL_INTERVAL_MS);
+
+    expect(store.screenshots()).toEqual([]);
   });
 
   it('F0.4-BR1 runs the picked job and ignores a second run while one is on its way', async () => {

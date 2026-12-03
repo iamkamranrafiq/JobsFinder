@@ -73,7 +73,7 @@ const initialState: CycleState = {
 export const CycleStore = signalStore(
   withState(initialState),
   withProps(() => ({ _left: new Subject<void>() })),
-  withComputed(({ cycle, starting, cv, picked }) => ({
+  withComputed(({ cycle, starting, cv, picked }, api = inject(CyclesApi)) => ({
     final: computed(() => isFinal(cycle())),
     /** A cycle of this page is on its way: it is starting, queued or running. */
     active: computed(() => starting() || (cycle() !== null && !isFinal(cycle()))),
@@ -86,6 +86,14 @@ export const CycleStore = signalStore(
         cv() !== null && picked() !== null && !starting() && (cycle() === null || isFinal(cycle())),
     ),
     fieldsForYou: computed(() => (cycle()?.fields ?? []).filter((f) => f.outcome === 'NeedsHuman')),
+    /** F0.4-AC1: the filled-form screenshots of the cycle's apply run, one per step, with the URL to show each. */
+    screenshots: computed(() => {
+      const current = cycle();
+      return (current?.screenshotSteps ?? []).map((step) => ({
+        step,
+        url: api.screenshotUrl(current!.id, step),
+      }));
+    }),
   })),
   withMethods((store, api = inject(CyclesApi)) => ({
     /** Polls until the cycle has its outcome (F0.4-AC1, AC2). */

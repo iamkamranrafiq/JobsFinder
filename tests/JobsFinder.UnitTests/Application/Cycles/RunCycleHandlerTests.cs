@@ -155,6 +155,29 @@ public sealed class RunCycleHandlerTests
     }
 
     [Fact]
+    [Trait("REQ", "F0.4-EDGE")]
+    public async Task HandleAsync_StoppedAfterTheRunIsStored_StillStoresTheOutcome_F0_4_EDGE()
+    {
+        var cycle = Seed();
+        using var stop = new CancellationTokenSource();
+
+        // Saves: Apply begins, then the apply run. The stop comes right after the run is stored.
+        _unitOfWork.AfterSave = count =>
+        {
+            if (count == 2)
+            {
+                stop.Cancel();
+            }
+        };
+
+        await HandleAsync(new FakeBrowser(new FakeFormSession(Form.Final(Email, Cv))), cycle.Id, stop.Token);
+
+        var run = Assert.Single(_runs.Runs);
+        Assert.Equal((CycleStatus.Prepared, (Guid?)run.Id), (cycle.Status, cycle.ApplyRunId));
+        Assert.Equal((CycleStatus.Prepared, CycleStage.Record), _unitOfWork.Saves[^1]);
+    }
+
+    [Fact]
     public async Task HandleAsync_QueuedCycle_DoesNothing_F0_4_NFR()
     {
         var cycle = Seed(start: false);

@@ -9,8 +9,10 @@ namespace JobsFinder.Application.Cycles;
 
 /// <summary>
 /// Runs the stages of a started cycle in order: Load, Apply, Record (F0.4). Apply is stored as it begins, so the page can
-/// show that the form is being filled; Record is stored together with the outcome. Every outcome of the applier ends the cycle (BR2). A cancelled run stores nothing more; whoever cancelled
-/// it records the interruption.
+/// show that the form is being filled; Record is stored together with the outcome. Every outcome of the applier ends the
+/// cycle (BR2). A run cancelled before its outcome is known stores nothing more; whoever cancelled it records the
+/// interruption. An outcome that is known is always stored, also when the stop comes after it (see
+/// <see cref="OutcomeSaveTimeout"/>).
 /// </summary>
 public sealed partial class RunCycleHandler(
     ICycleRepository cycles,
@@ -21,6 +23,12 @@ public sealed partial class RunCycleHandler(
     TimeProvider timeProvider,
     ILogger<RunCycleHandler> logger)
 {
+    /// <summary>
+    /// How long storing a known outcome may take. It does not follow the caller's token: once the apply run is stored, a
+    /// stop must not turn its cycle into Failed(Interrupted) and leave the run without its cycle.
+    /// </summary>
+    public static readonly TimeSpan OutcomeSaveTimeout = TimeSpan.FromSeconds(10);
+
     public async Task HandleAsync(Guid cycleId, CancellationToken cancellationToken)
     {
         var cycle = await cycles.GetForUpdateAsync(cycleId, cancellationToken);
@@ -31,7 +39,9 @@ public sealed partial class RunCycleHandler(
         }
 
         await RunStagesAsync(cycle, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        using var outcomeSave = new CancellationTokenSource(OutcomeSaveTimeout);
+        await unitOfWork.SaveChangesAsync(outcomeSave.Token);
 
         LogCycle(logger, cycle.Id, cycle.JobPostingId, cycle.Status, cycle.Reason);
     }

@@ -15,7 +15,6 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { RouterLink } from '@angular/router';
 
 import { SourcedPostings } from '../../../sourcing/components/sourced-postings/sourced-postings';
-import { CyclesApi } from '../../data/cycles.api';
 import { FIELD_REASON_TEXTS, STAGE_LABELS, STATUS_LABELS } from '../../data/cycle.model';
 import { CycleStore } from '../../state/cycle.store';
 
@@ -38,7 +37,6 @@ import { CycleStore } from '../../state/cycle.store';
 })
 export class DryRun implements OnInit, OnDestroy {
   protected readonly store = inject(CycleStore);
-  private readonly api = inject(CyclesApi);
 
   protected readonly selectedFile = signal<File | null>(null);
   protected readonly statusLabels = STATUS_LABELS;
@@ -62,9 +60,5 @@ export class DryRun implements OnInit, OnDestroy {
     if (file) {
       this.store.uploadCv(file);
     }
-  }
-
-  protected screenshotUrl(id: string, step: number): string {
-    return this.api.screenshotUrl(id, step);
   }
 }
