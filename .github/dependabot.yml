@@ -1,0 +1,62 @@
+# Dependency updates (F1.7, JF-42, decision D7). Security updates are switched on separately in the repo settings
+# (see docs/runbooks/ci-and-branch-protection.md). Every update PR goes through the same CI gate as any other PR.
+#
+# Playwright: Microsoft.Playwright (nuget) and @playwright/test (npm) download their own Chromium revisions.
+# Dependabot cannot bump both in one PR, so merge the two Playwright PRs together.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      ef-core-and-npgsql:
+        patterns: ["Microsoft.EntityFrameworkCore*", "Npgsql*"]
+      test-tooling:
+        patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "coverlet.*", "Testcontainers*", "Microsoft.AspNetCore.Mvc.Testing"]
+      playwright:
+        patterns: ["Microsoft.Playwright"]
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /client
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      angular:
+        patterns: ["@angular/*", "@angular-devkit/*", "@ngrx/*", "typescript"]
+      lint:
+        patterns: ["eslint", "@eslint/*", "angular-eslint", "typescript-eslint", "prettier"]
+      playwright:
+        patterns: ["@playwright/test", "@axe-core/playwright"]
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: ["/src/JobsFinder.Api", "/client"]
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5

@@ -1,0 +1,18 @@
+# Build context for src/JobsFinder.Api/Dockerfile (context: repo root). Keeps secrets, working notes and local build
+# output out of images (F1.7-BR3). client/ has its own client/.dockerignore for the web image.
+.git
+.github
+.vs
+.vscode
+.idea
+.claude
+.work
+.env*
+**/secrets.json
+**/*.user
+**/bin
+**/obj
+**/TestResults
+client
+docs
+tests

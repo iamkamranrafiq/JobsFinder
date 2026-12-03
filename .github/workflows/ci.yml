@@ -1,0 +1,399 @@
+# The PR gate (F1.7, JF-42). Every PR to master, every push to master and a nightly run execute the same jobs.
+# The one required status check is "CI gate", which is green only when every job succeeded (F1.7-BR1).
+# Owner settings (branch ruleset, secret scanning, Dependabot): docs/runbooks/ci-and-branch-protection.md.
+#
+# Security: no job holds a secret or a write token. Top-level permissions are empty and each job asks for read-only
+# contents. Actions are pinned to full commit SHAs (Dependabot keeps them current). PR code only ever runs on the
+# plain pull_request event, never with elevated rights. .github/scripts/check-workflows.sh enforces this.
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+  # Tools downloaded by .github/scripts/install-tool.sh, which refuses a download whose SHA-256 differs.
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  ZIZMOR_VERSION: "1.33.1"
+
+jobs:
+  dotnet:
+    name: Build, format, unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore
+      - name: Build (warnings are errors)
+        run: dotnet build --no-restore
+      - name: Format and analyzers (dotnet format)
+        run: dotnet format --verify-no-changes --no-restore
+      - name: Unit tests
+        run: dotnet test tests/JobsFinder.UnitTests --no-build --logger "trx;LogFileName=unit.trx" --results-directory TestResults
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-results
+          path: TestResults
+          if-no-files-found: ignore
+          retention-days: 14
+
+  migrations:
+    name: Migrations (BR4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Design-time EF never needs a database; this points anything that tried at a closed port.
+      ConnectionStrings__JobsFinder: "Host=127.0.0.1;Port=1;Database=none;Username=none"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Self-test of the forward-only check
+        run: .github/scripts/check-migrations-selftest.sh
+      - name: Restore tools
+        run: dotnet tool restore
+      - name: Model and migrations are in sync
+        run: dotnet ef migrations has-pending-model-changes -p src/JobsFinder.Infrastructure -s src/JobsFinder.Api
+      - name: Forward-only (shipped migrations are never edited)
+        id: forward
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="$PR_BASE"
+          if [ "$EVENT" = push ]; then base="$PUSH_BEFORE"; fi
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ]; then
+            echo "No base commit for this event; nothing to compare."
+            exit 0
+          fi
+          .github/scripts/check-migrations.sh . "$base" HEAD
+      - name: SQL of the new migrations, for review
+        if: steps.forward.outputs.added != '' && steps.forward.outputs.added != '0'
+        env:
+          BASE_LATEST: ${{ steps.forward.outputs.base_latest }}
+        run: |
+          from=$(find src/JobsFinder.Infrastructure/Persistence/Migrations -name "${BASE_LATEST}_*.cs" ! -name '*.Designer.cs' -exec basename {} .cs \;)
+          dotnet ef migrations script "$from" --idempotent -o migrations.sql -p src/JobsFinder.Infrastructure -s src/JobsFinder.Api
+          {
+            echo "## SQL of the new migrations (F1.7-BR4: review before merging)"
+            echo '```sql'
+            cat migrations.sql
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  integration:
+    name: Integration (${{ matrix.shard.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # A complete partition by construction: the last shard is everything the others do not take.
+        shard:
+          - name: applying
+            filter: "FullyQualifiedName~JobsFinder.IntegrationTests.Applying."
+          - name: qa
+            filter: "FullyQualifiedName~JobsFinder.IntegrationTests.QA."
+          - name: rest
+            filter: "FullyQualifiedName!~JobsFinder.IntegrationTests.Applying.&FullyQualifiedName!~JobsFinder.IntegrationTests.QA."
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build tests/JobsFinder.IntegrationTests
+      - name: Let Chromium's sandbox run on this runner
+        # The product launches Chromium with ChromiumSandbox = true, which needs unprivileged user namespaces.
+        # Ubuntu 24.04 restricts them through AppArmor. This relaxes only this throwaway runner, never the product.
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-dotnet-${{ runner.os }}-${{ hashFiles('src/JobsFinder.BrowserAutomation/JobsFinder.BrowserAutomation.csproj') }}
+      - name: Install Chromium for the Microsoft.Playwright version the build references
+        run: pwsh tests/JobsFinder.IntegrationTests/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+      - name: Integration tests (Testcontainers PostgreSQL, real Chromium)
+        env:
+          FILTER: ${{ matrix.shard.filter }}
+        run: dotnet test tests/JobsFinder.IntegrationTests --no-build --filter "$FILTER" --logger "trx;LogFileName=integration.trx" --results-directory TestResults --blame-hang-timeout 15m
+      - name: The shard ran tests
+        run: grep -qE 'total="[1-9]' TestResults/integration.trx
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-results-${{ matrix.shard.name }}
+          path: TestResults
+          if-no-files-found: ignore
+          retention-days: 14
+
+  client:
+    name: Client lint, unit, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - name: Lint (ESLint)
+        run: npm run lint
+      - name: Unit tests (Vitest)
+        run: npm test
+      - name: Build
+        run: npm run build
+
+  e2e:
+    name: E2E (stubbed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - name: Install Chromium for the @playwright/test version in the lockfile
+        run: npx playwright install --with-deps chromium
+      - name: Playwright, API stubbed (starts ng serve itself)
+        run: npx playwright test --project=chromium
+      - name: Upload Playwright output
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-stubbed-output
+          path: client/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  e2e-stack:
+    name: E2E (compose stack)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      # The QA specs reach the database container by name: jobsfinder-db-1.
+      COMPOSE_PROJECT_NAME: jobsfinder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Build and start the local-dev stack (db, api, web)
+        run: docker compose up -d --build --wait
+      - name: Wait for the api and web
+        run: timeout 180 bash -c 'until curl -fsS http://127.0.0.1:5080/health >/dev/null && curl -fsS -o /dev/null http://127.0.0.1:4200/; do sleep 2; done'
+      - name: Install Playwright
+        working-directory: client
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Playwright QA specs against the stack
+        working-directory: client
+        env:
+          E2E_EXTERNAL_SERVER: "1"
+        run: npx playwright test --project=qa
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs --no-color >compose.log 2>&1 || true
+      - name: Upload output
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-stack-output
+          path: |
+            client/test-results
+            compose.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
+
+  secret-scan:
+    name: Secret scan (AC3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks (checksum verified)
+        run: |
+          .github/scripts/install-tool.sh \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "$GITLEAKS_SHA256" gitleaks "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: Scan every commit this change adds
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            range="$PR_BASE..$PR_HEAD"
+          elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = 0000000000000000000000000000000000000000 ]; then
+            range="-1 $PUSH_AFTER"
+          else
+            range="$PUSH_BEFORE..$PUSH_AFTER"
+          fi
+          echo "Scanning: $range"
+          .github/scripts/secret-scan.sh . "$range" gitleaks-report.json
+      - name: Self-test (F1.7-AC3)
+        run: .github/scripts/secret-scan-selftest.sh
+      - name: Whole history (nightly, report only; input for JF-149)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: |
+          if .github/scripts/secret-scan.sh . HEAD history-report.json; then
+            echo "Whole-history secret scan: nothing found." >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "Whole-history secret scan found something (redacted report in the artifact). Not a gate; see JF-149." >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Upload reports (values redacted)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitleaks-reports
+          path: "*-report.json"
+          if-no-files-found: ignore
+          retention-days: 14
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Least privilege, pinned actions, clean Docker context (F1.7-BR3)
+        run: .github/scripts/check-workflows.sh
+      - name: actionlint
+        run: |
+          .github/scripts/install-tool.sh \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            "$ACTIONLINT_SHA256" actionlint "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/actionlint"
+      - name: zizmor (GitHub Actions security lint)
+        run: pipx run "zizmor==${ZIZMOR_VERSION}" --offline .github/workflows
+
+  gate:
+    name: CI gate
+    if: always()
+    needs: [dotnet, migrations, integration, client, e2e, e2e-stack, secret-scan, dependency-review, workflow-lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job succeeded (F1.7-BR1)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # Skipped or cancelled counts as a failure. The one exception: dependency review only runs on PRs.
+          bad=$(jq -r --arg ev "$EVENT" '
+            to_entries[]
+            | select(.value.result != "success")
+            | select((.key == "dependency-review" and .value.result == "skipped" and $ev != "pull_request") | not)
+            | "\(.key): \(.value.result)"' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "These jobs did not succeed:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "Every job succeeded."
