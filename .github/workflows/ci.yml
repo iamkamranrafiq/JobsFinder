@@ -89,8 +89,10 @@ jobs:
         run: .github/scripts/check-migrations-selftest.sh
       - name: Restore tools
         run: dotnet tool restore
+      - name: Restore and build the projects EF reads (Api, and Infrastructure through it)
+        run: dotnet build src/JobsFinder.Api
       - name: Model and migrations are in sync
-        run: dotnet ef migrations has-pending-model-changes -p src/JobsFinder.Infrastructure -s src/JobsFinder.Api
+        run: dotnet ef migrations has-pending-model-changes --no-build -p src/JobsFinder.Infrastructure -s src/JobsFinder.Api
       - name: Forward-only (shipped migrations are never edited)
         id: forward
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -112,7 +114,7 @@ jobs:
           BASE_LATEST: ${{ steps.forward.outputs.base_latest }}
         run: |
           from=$(find src/JobsFinder.Infrastructure/Persistence/Migrations -name "${BASE_LATEST}_*.cs" ! -name '*.Designer.cs' -exec basename {} .cs \;)
-          dotnet ef migrations script "$from" --idempotent -o migrations.sql -p src/JobsFinder.Infrastructure -s src/JobsFinder.Api
+          dotnet ef migrations script "$from" --idempotent --no-build -o migrations.sql -p src/JobsFinder.Infrastructure -s src/JobsFinder.Api
           {
             echo "## SQL of the new migrations (F1.7-BR4: review before merging)"
             echo '```sql'
