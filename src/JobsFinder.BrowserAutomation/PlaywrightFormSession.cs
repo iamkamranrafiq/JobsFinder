@@ -49,7 +49,7 @@ internal sealed class PlaywrightFormSession : IFormSession
     public async Task<FormStep> ReadStepAsync(CancellationToken cancellationToken)
     {
         _form = await GuardAsync(() => GreenhouseForm.ReadAsync(_page), cancellationToken);
-        return new FormStep(_form.Fields, _form.End);
+        return new FormStep(_form.Fields, _form.End, _form.HandOff);
     }
 
     public Task<FieldApplyResult> FillAsync(string fieldId, EvidenceValue value, CancellationToken cancellationToken)
@@ -159,7 +159,8 @@ internal sealed class PlaywrightFormSession : IFormSession
     {
         // Read again: the control must still qualify, with the fields filled in.
         var form = await GuardAsync(() => GreenhouseForm.ReadAsync(_page), cancellationToken);
-        if (form.Next is not { } next || form.Signature != _form?.Signature)
+        // A page with a CAPTCHA or a login wall is never moved on (F0.3-AC3, BR3); it has no fields and no "next" either.
+        if (form.HandOff is not null || form.Next is not { } next || form.Signature != _form?.Signature)
         {
             return false;
         }

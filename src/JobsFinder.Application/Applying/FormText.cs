@@ -7,6 +7,9 @@ namespace JobsFinder.Application.Applying;
 /// <summary>Cleans and compares untrusted text from a form page.</summary>
 public static class FormText
 {
+    /// <summary>What a field is called when the page gives it no name at all, so that a record never has an empty label (F0.3-AC2).</summary>
+    public const string NoLabel = "(no label)";
+
     /// <summary>One line without control or invisible formatting characters, at most <paramref name="maxLength"/> long.</summary>
     public static string Clean(string? value, int maxLength)
     {

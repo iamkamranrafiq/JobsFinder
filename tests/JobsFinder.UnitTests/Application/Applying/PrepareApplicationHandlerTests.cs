@@ -369,6 +369,140 @@ public sealed class PrepareApplicationHandlerTests
         Assert.True(session.Disposed);
     }
 
+    [Fact]
+    [Trait("REQ", "F0.3-AC2")]
+    public async Task HandleAsync_RequiredFieldWithoutEvidenceOnStepTwo_RecordsItsLabelAndStep_F0_3_AC2()
+    {
+        var session = new FakeFormSession(Form.WithNext(Email), Form.Final(Form.Field("Years of llama care", required: true), Cv));
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)ApplyReason.UnknownField), (run.Status, run.Reason));
+        var open = Assert.Single(run.Fields, f => f.Outcome == ApplyFieldOutcome.NeedsHuman);
+        Assert.Equal(("Years of llama care", 2, true), (open.Label, open.Step, open.Required));
+        Assert.DoesNotContain("Years of llama care", session.Filled.Keys);
+    }
+
+    [Theory]
+    [InlineData(FormStepEnd.Final)]
+    [InlineData(FormStepEnd.Next)]
+    [Trait("REQ", "F0.3-AC3")]
+    public async Task HandleAsync_StepReportsCaptcha_NoFillSelectAttachOrNextCall_F0_3_AC3(FormStepEnd end)
+    {
+        var session = new FakeFormSession(Form.HandOff(ApplyReason.Captcha, end), Form.Final(Email, Cv));
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)ApplyReason.Captcha), (run.Status, run.Reason));
+        Assert.Empty(session.Filled);
+        Assert.Null(session.Attached);
+        Assert.Equal(0, session.NextCalls);
+        Assert.Empty(run.Fields);
+        Assert.Equal(1, Assert.Single(_runs.Screenshots).Step);
+        Assert.True(session.Disposed);
+    }
+
+    [Fact]
+    [Trait("REQ", "F0.3-AC3")]
+    public async Task HandleAsync_CaptchaAppearsAfterFilling_KeepsTheAnswersAndStopsBeforeNext_F0_3_AC3()
+    {
+        var session = new FakeFormSession(Form.WithNext(Email, Cv), Form.Final(Email))
+        {
+            // As the session reads such a page: without its fields.
+            Later = { [0] = () => Form.HandOff(ApplyReason.Captcha, FormStepEnd.Next) },
+        };
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)ApplyReason.Captcha), (run.Status, run.Reason));
+        Assert.Equal(0, session.NextCalls);
+        Assert.Equal("ada@example.com", session.Filled["Email"]);
+        Assert.True(run.CvAttached);
+        Assert.All(run.Fields, f => Assert.Equal(ApplyFieldOutcome.Filled, f.Outcome));
+        Assert.Single(_runs.Screenshots);
+    }
+
+    [Fact]
+    [Trait("REQ", "F0.3-AC3")]
+    [Trait("REQ", "F0.3-AC2")]
+    public async Task HandleAsync_CaptchaOnStepTwoAfterAnOpenField_CaptchaWinsAndTheFieldIsRecorded_F0_3_AC3()
+    {
+        var colour = Form.Field("Favourite colour", required: true);
+        var session = new FakeFormSession(Form.WithNext(colour, Email), Form.HandOff(ApplyReason.Captcha));
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)ApplyReason.Captcha, 2), (run.Status, run.Reason, run.StepCount));
+        Assert.Equal(["Favourite colour"], run.Fields.Where(f => f.Outcome == ApplyFieldOutcome.NeedsHuman).Select(f => f.Label));
+        Assert.Equal([1, 2], _runs.Screenshots.Select(s => s.Step));
+        Assert.Equal(1, session.NextCalls);
+    }
+
+    [Theory]
+    [InlineData(ApplyReason.Captcha)]
+    [InlineData(ApplyReason.LoginWall)]
+    [Trait("REQ", "F0.3-AC3")]
+    [Trait("REQ", "F0.3-BR3")]
+    public async Task HandleAsync_HandOffAfterFillingCannotBePhotographed_IsStillHandedOff_F0_3_AC3(ApplyReason reason)
+    {
+        var session = new FakeFormSession(Form.WithNext(Email, Cv), Form.Final(Email))
+        {
+            Later = { [0] = () => Form.HandOff(reason, FormStepEnd.Next) },
+            CaptureError = new BrowserAutomationException(ApplyReason.Screenshot),
+        };
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)reason), (run.Status, run.Reason));
+        Assert.Empty(_runs.Screenshots);
+        Assert.Equal(0, session.NextCalls);
+        Assert.Equal("ada@example.com", session.Filled["Email"]);
+    }
+
+    [Fact]
+    [Trait("REQ", "F0.3-AC3")]
+    public async Task HandleAsync_CaptchaPageCannotBePhotographed_IsStillHandedOff_F0_3_AC3()
+    {
+        var session = new FakeFormSession(Form.HandOff(ApplyReason.Captcha))
+        {
+            CaptureError = new BrowserAutomationException(ApplyReason.Screenshot),
+        };
+
+        await HandleAsync(new FakeBrowser(session), Seed().Id);
+
+        Assert.Equal(ApplyReason.Captcha, _runs.Runs.Single().Reason);
+        Assert.Empty(_runs.Screenshots);
+    }
+
+    [Theory]
+    [InlineData(ApplyReason.LoginWall, false)]
+    [InlineData(ApplyReason.LoginWall, true)]
+    [InlineData(ApplyReason.Captcha, true)]
+    [Trait("REQ", "F0.3-BR3")]
+    [Trait("REQ", "F0.3-AC3")]
+    public async Task HandleAsync_OpenFindsAHandOff_NeedsYouWithoutRetry_F0_3_BR3(ApplyReason reason, bool transient)
+    {
+        var browser = new FakeBrowser(new FakeFormSession(Form.Final(Email, Cv)));
+        browser.Failures.Enqueue(new BrowserAutomationException(reason, transient));
+
+        await HandleAsync(browser, Seed().Id);
+
+        var run = _runs.Runs.Single();
+        Assert.Single(browser.Opened);
+        Assert.Equal((ApplyRunStatus.NeedsYou, (ApplyReason?)reason, 0), (run.Status, run.Reason, run.StepCount));
+        Assert.Empty(_runs.Screenshots);
+    }
+
+    [Fact]
+    [Trait("REQ", "F0.3-BR3")]
+    public void FormStep_HandOffThatIsNone_Throws_F0_3_BR3() =>
+        Assert.Throws<ArgumentException>(() => new FormStep([], FormStepEnd.Final, ApplyReason.PageLoad));
+
     private JobPosting Seed(string? url = ApplyUrl, bool withProfile = true)
     {
         if (withProfile)

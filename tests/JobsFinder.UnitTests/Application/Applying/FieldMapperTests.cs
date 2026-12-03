@@ -298,6 +298,20 @@ public sealed class FieldMapperTests
     public void Clean_UntrustedText_IsOneCappedLine_F0_3_AC1(string? text, int max, string expected) =>
         Assert.Equal(expected, FormText.Clean(text, max));
 
+    [Theory]
+    [InlineData(FormFieldKind.Text)]
+    [InlineData(FormFieldKind.File)]
+    [Trait("REQ", "F0.3-AC2")]
+    public void Map_UnlabelledField_IsNeverAnswered_F0_3_BR2(FormFieldKind kind)
+    {
+        var field = Form.Field(FormText.NoLabel, kind, required: true) with { IsNamed = false };
+
+        var plan = MapOne(field);
+
+        Assert.Equal((NeedsHumanReason?)NeedsHumanReason.UnknownQuestion, plan.Reason);
+        Assert.Null(FieldMapper.QuestionOf(field));
+    }
+
     private static FieldPlan MapOne(FormField field) => FieldMapper.Map([field], Facts(Profile), NothingAsked)[0];
 
     private static IReadOnlyList<EvidenceValue> Facts(CandidateProfileDataDto profile) => EvidenceValue.FromProfile(profile);

@@ -1,5 +1,6 @@
 // Reads the current step of a Greenhouse application form. Read-only: it changes nothing on the page.
 // Returns { meta, elements, next }; meta.fields[i] describes elements[i]. The caller treats all of it as untrusted.
+// meta.handOff is 'Captcha' or 'LoginWall' when the page has one (F0.3-AC3, BR3), with or without a form, else null.
 () => {
   const forms = [...document.querySelectorAll('form')];
   const known = forms.filter(
@@ -7,9 +8,6 @@
   );
   const withFile = forms.filter((f) => f.querySelector('input[type="file"]'));
   const form = known.length === 1 ? known[0] : known.length === 0 && withFile.length === 1 ? withFile[0] : null;
-  if (!form) {
-    return { meta: { found: false, end: 'None', fields: [] }, elements: [], next: null };
-  }
 
   // What a sighted person can see. Being hidden from screen readers (aria-hidden) or switched off (inert, disabled) does
   // not make a question go away, so it does not count here.
@@ -65,6 +63,43 @@
     const box = el.getBoundingClientRect();
     return box.width >= minSize && box.height >= minSize && isOnPage(box) && !isCutAway(el);
   };
+
+  // ---- Pages the candidate has to deal with (F0.3-AC3, BR3). Looked for on the whole page, form or not. ----
+
+  // Every element of the document and of the open shadow roots in it. Frames are never looked into.
+  const allElements = () => {
+    const found = [];
+    const pending = [document];
+    while (pending.length > 0) {
+      for (const el of pending.pop().querySelectorAll('*')) {
+        found.push(el);
+        if (el.shadowRoot) {
+          pending.push(el.shadowRoot);
+        }
+      }
+    }
+    return found;
+  };
+
+  // The vendors' own embed markup. Seen or not: an invisible CAPTCHA still challenges the person who sends the form, and
+  // a widget whose script was blocked is not drawn but is still there. Text that only mentions one does not count.
+  const captchaMarker =
+    '.g-recaptcha, .grecaptcha-badge, .h-captcha, .cf-turnstile, [data-sitekey], ' +
+    'textarea[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]';
+  const captchaUrl = /recaptcha|hcaptcha\.com|challenges\.cloudflare\.com/i;
+  const isCaptcha = (el) =>
+    el.matches(captchaMarker) ||
+    (['SCRIPT', 'IFRAME'].includes(el.tagName) && captchaUrl.test(el.getAttribute('src') || '')) ||
+    (el.tagName === 'IFRAME' && /captcha/i.test(el.getAttribute('title') || ''));
+
+  // A password a person can see. One that is hidden (a trap for robots) is not asked of anyone.
+  const isSignIn = (el) => el.tagName === 'INPUT' && el.type === 'password' && seen(el, 1);
+
+  const everyElement = allElements();
+  const handOff = everyElement.some(isCaptcha) ? 'Captcha' : everyElement.some(isSignIn) ? 'LoginWall' : null;
+  if (!form) {
+    return { meta: { found: false, end: 'None', fields: [], handOff }, elements: [], next: null };
+  }
 
   // What the code may use: seen, and neither hidden from readers nor switched off.
   const operable = (el, minSize = 4) => seen(el, minSize) && !el.closest('[aria-hidden="true"], [inert]') && !el.matches(':disabled');
@@ -546,5 +581,5 @@
     : submitLike.length > 0 || nextLike.length > 0 ? 'Unclear'
     : 'None';
 
-  return { meta: { found: true, end, fields }, elements, next };
+  return { meta: { found: true, end, fields, handOff }, elements, next };
 }

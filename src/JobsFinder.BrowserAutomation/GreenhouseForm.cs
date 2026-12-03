@@ -32,12 +32,14 @@ internal sealed class GreenhouseForm
         Dictionary<string, (FormField Field, IElementHandle Element)> fields,
         FormStepEnd end,
         IElementHandle? next,
-        string signature)
+        string signature,
+        ApplyReason? handOff)
     {
         _fields = fields;
         End = end;
         Next = next;
         Signature = signature;
+        HandOff = handOff;
     }
 
     public IReadOnlyList<FormField> Fields => [.. _fields.Values.Select(f => f.Field)];
@@ -50,12 +52,28 @@ internal sealed class GreenhouseForm
     /// <summary>What is asked and how the step ends, without what is filled in.</summary>
     public string Signature { get; }
 
-    public static async Task<bool> IsPresentAsync(IPage page) => (await EvaluateAsync(page)).Meta.Found;
+    /// <summary>A CAPTCHA or a login wall on the page (F0.3-AC3, BR3).</summary>
+    public ApplyReason? HandOff { get; }
 
-    /// <summary>Throws <see cref="BrowserAutomationException"/> when there is no form, or no way on and no way to submit.</summary>
+    /// <summary>Whether the page has a form, and whether it has something the candidate has to deal with. Form or not.</summary>
+    public static async Task<(bool Found, ApplyReason? HandOff)> InspectAsync(IPage page)
+    {
+        var meta = (await EvaluateAsync(page)).Meta;
+        return (meta.Found, HandOffOf(meta));
+    }
+
+    /// <summary>
+    /// Throws <see cref="BrowserAutomationException"/> when there is no form, or no way on and no way to submit. A page with a
+    /// hand-off is returned without its fields: nothing on it is to be touched.
+    /// </summary>
     public static async Task<GreenhouseForm> ReadAsync(IPage page)
     {
         var (meta, result) = await EvaluateAsync(page);
+        if (HandOffOf(meta) is { } handOff)
+        {
+            return new GreenhouseForm([], meta.End, null, SignatureOf(meta), handOff);
+        }
+
         if (!meta.Found || meta.End == FormStepEnd.None || meta.Fields.Count > MaxFields)
         {
             throw new BrowserAutomationException(ApplyReason.FormNotRecognised);
@@ -80,7 +98,7 @@ internal sealed class GreenhouseForm
         }
 
         var next = meta.End == FormStepEnd.Next ? (await result.GetPropertyAsync("next")).AsElement() : null;
-        return new GreenhouseForm(fields, meta.End, next, SignatureOf(meta));
+        return new GreenhouseForm(fields, meta.End, next, SignatureOf(meta), null);
     }
 
     /// <summary>The signature of the step now on the page, or null when there is no form.</summary>
@@ -114,7 +132,15 @@ internal sealed class GreenhouseForm
     }
 
     private static string SignatureOf(StepMeta meta) =>
-        string.Join('\n', meta.Fields.Select(f => $"{f.Kind}|{f.Name}|{f.Label}|{f.Required}").Append($"{meta.End}"));
+        string.Join('\n', meta.Fields.Select(f => $"{f.Kind}|{f.Name}|{f.Label}|{f.Required}").Append($"{meta.End}|{meta.HandOff}"));
+
+    /// <summary>Only the two hand-offs a page can show; anything else the script returns is ignored.</summary>
+    private static ApplyReason? HandOffOf(StepMeta meta) => meta.HandOff switch
+    {
+        "Captcha" => ApplyReason.Captcha,
+        "LoginWall" => ApplyReason.LoginWall,
+        _ => null,
+    };
 
     private static FormField ToField(string id, string key, FieldMeta meta)
     {
@@ -125,6 +151,12 @@ internal sealed class GreenhouseForm
         if (meta.Kind == FormFieldKind.File && meta.FileGroup is { } fileGroup && FileButtonLabels.Contains(FormText.LabelKey(label)))
         {
             label = FormText.Clean(fileGroup, ApplyFieldResult.LabelMaxLength);
+        }
+
+        // F0.3-AC2: a field the page gives no name at all is still recorded under something a person can read.
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            label = FormText.NoLabel;
         }
 
         return new FormField(
@@ -148,9 +180,9 @@ internal sealed class GreenhouseForm
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(meta.State ?? string.Empty))));
     }
 
-    private sealed record StepMeta(bool Found, FormStepEnd End, IReadOnlyList<FieldMeta> Fields)
+    private sealed record StepMeta(bool Found, FormStepEnd End, IReadOnlyList<FieldMeta> Fields, string? HandOff)
     {
-        public static StepMeta None { get; } = new(false, FormStepEnd.None, []);
+        public static StepMeta None { get; } = new(false, FormStepEnd.None, [], null);
 
         public IReadOnlyList<FieldMeta> Fields { get; } = Fields ?? [];
     }
