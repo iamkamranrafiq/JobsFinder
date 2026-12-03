@@ -383,7 +383,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
 test('F0.2-AC1 the fetch can be started with the keyboard', async ({ page }) => {
   await openJobs(page);
 
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Jobs' }).focus();
+  // The last link of the main navigation, so that the next Tab enters the page (JF-12 added "DryRun" after "Jobs").
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link').last().focus();
   await page.keyboard.press('Tab');
   await expect(fetchButton(page)).toBeFocused();
   await page.keyboard.press('Enter');

@@ -1,6 +1,7 @@
 using FluentValidation;
 using JobsFinder.Application.Applying;
 using JobsFinder.Application.Cv;
+using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
 using JobsFinder.Application.Sourcing;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +32,10 @@ public static class DependencyInjection
         services.AddScoped<GetSourceStatusHandler>();
         services.AddScoped<SearchPostingsHandler>();
 
+        services.AddScoped<StartCycleHandler>();
+        services.AddScoped<GetCycleHandler>();
+        services.AddScoped<GetCycleScreenshotHandler>();
+
         return services;
     }
 
@@ -42,6 +47,7 @@ public static class DependencyInjection
     {
         services.AddSingleton(new ApplySettings());
         services.AddScoped<PrepareApplicationHandler>();
+        services.AddScoped<RunCycleHandler>();
 
         return services;
     }

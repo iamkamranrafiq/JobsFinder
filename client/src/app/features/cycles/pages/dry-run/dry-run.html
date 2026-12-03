@@ -1,0 +1,184 @@
+<div class="page-stack">
+  <header>
+    <h1>DryRun</h1>
+    <p class="muted">
+      Fill in one Greenhouse application form from your CV, without sending it, and see how far it
+      got.
+    </p>
+  </header>
+
+  <mat-card appearance="outlined" role="region" aria-labelledby="cv-heading">
+    <mat-card-content>
+      <h2 id="cv-heading">Your CV</h2>
+      @if (store.cvLoading()) {
+        <mat-progress-bar mode="indeterminate" aria-label="Loading your CV" />
+      } @else if (store.cv(); as cv) {
+        <p data-testid="active-cv">
+          Using <strong>{{ cv.document.fileName }}</strong>, profile version
+          {{ cv.profile.version }}. <a routerLink="/cv">Review it on the CV page</a>.
+        </p>
+      } @else {
+        <p class="muted" data-testid="no-cv">No CV yet. Upload one to run a cycle.</p>
+      }
+
+      <form class="actions" (submit)="$event.preventDefault(); onUpload()">
+        <input
+          #fileInput
+          class="visually-hidden"
+          type="file"
+          accept=".pdf,.docx"
+          aria-label="CV file"
+          tabindex="-1"
+          [disabled]="store.cvUploading()"
+          (change)="onFileChange(fileInput)"
+        />
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="store.cvUploading()"
+          (click)="fileInput.click()"
+        >
+          Choose file
+        </button>
+        <span class="file-name muted">{{ selectedFile()?.name ?? 'No file chosen' }}</span>
+        <button
+          mat-stroked-button
+          type="submit"
+          [disabled]="!selectedFile() || store.cvUploading()"
+        >
+          Upload CV
+        </button>
+      </form>
+
+      @if (store.cvUploading()) {
+        <div class="progress">
+          <mat-progress-bar mode="indeterminate" aria-label="Reading your CV" />
+          <p aria-live="polite">Reading your CV… this can take up to a minute.</p>
+        </div>
+      }
+
+      @if (store.cvError(); as error) {
+        <p role="alert" class="inline-alert inline-alert--error">{{ error }}</p>
+      }
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card appearance="outlined">
+    <mat-card-content>
+      <app-sourced-postings
+        [pickable]="true"
+        [pickedId]="store.picked()?.id ?? null"
+        (picked)="store.pick($event)"
+      />
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card appearance="outlined" role="region" aria-labelledby="run-heading">
+    <mat-card-content>
+      <h2 id="run-heading">Run</h2>
+      @if (store.picked(); as posting) {
+        <p data-testid="picked-job">
+          Job: <strong>{{ posting.title }}</strong> at {{ posting.company }}
+        </p>
+      } @else {
+        <p class="muted">Pick a job with an ATS link from the list above.</p>
+      }
+      <div class="actions">
+        <button mat-flat-button type="button" [disabled]="!store.canRun()" (click)="store.run()">
+          Run DryRun
+        </button>
+        <span class="muted">Nothing is ever submitted.</span>
+      </div>
+
+      @if (store.error(); as error) {
+        <p role="alert" class="inline-alert inline-alert--error">{{ error }}</p>
+      }
+    </mat-card-content>
+  </mat-card>
+
+  @if (store.cycle(); as cycle) {
+    <mat-card
+      appearance="outlined"
+      role="region"
+      aria-labelledby="outcome-heading"
+      data-testid="cycle-outcome"
+    >
+      <mat-card-content class="outcome">
+        <h2 id="outcome-heading">Outcome</h2>
+        <mat-chip-set aria-label="Cycle status">
+          <mat-chip data-testid="cycle-status">{{ statusLabels[cycle.status] }}</mat-chip>
+        </mat-chip-set>
+
+        @if (!store.final()) {
+          <div class="progress">
+            <mat-progress-bar mode="indeterminate" aria-label="Running the cycle" />
+            <p aria-live="polite" data-testid="cycle-stage">{{ stageLabels[cycle.stage] }}</p>
+          </div>
+          @if (store.waitingForWorker()) {
+            <p role="status" class="inline-alert" data-testid="waiting-for-worker">
+              No worker has picked this up yet. Is the worker running? (dotnet run --project
+              src/JobsFinder.Worker)
+            </p>
+          }
+        }
+
+        @if (store.reasonText(); as reason) {
+          <p
+            [attr.role]="cycle.status === 'Failed' ? 'alert' : 'status'"
+            class="inline-alert"
+            [class.inline-alert--error]="cycle.status === 'Failed'"
+            data-testid="cycle-reason"
+          >
+            {{ reason }}
+          </p>
+        } @else if (cycle.status === 'Prepared') {
+          <p role="status" class="inline-alert inline-alert--success" data-testid="cycle-reason">
+            The form is filled in up to its submit button. Nothing was sent.
+          </p>
+        }
+
+        @if (cycle.completedAt) {
+          <p class="muted">
+            Finished
+            <time [attr.datetime]="cycle.completedAt">{{
+              cycle.completedAt | date: 'medium'
+            }}</time>
+          </p>
+        }
+
+        @if (store.fieldsForYou().length > 0) {
+          <h3>Fields for you</h3>
+          <mat-list data-testid="fields-for-you">
+            @for (field of store.fieldsForYou(); track $index) {
+              <mat-list-item class="wrap">
+                <span matListItemTitle>{{ field.label }}</span>
+                <span matListItemLine class="muted"
+                  >Step {{ field.step }}{{ field.required ? ', required' : '' }}:
+                  {{ field.reason ? fieldReasons[field.reason] : '' }}</span
+                >
+              </mat-list-item>
+            }
+          </mat-list>
+        }
+
+        @for (step of cycle.screenshotSteps; track step) {
+          <figure class="screenshot">
+            <div
+              class="screenshot-frame"
+              tabindex="0"
+              role="group"
+              [attr.aria-label]="'Screenshot of step ' + step"
+            >
+              <img
+                [src]="screenshotUrl(cycle.id, step)"
+                [alt]="'Filled form, step ' + step"
+                data-testid="cycle-screenshot"
+              />
+            </div>
+            <figcaption class="muted">Step {{ step }}</figcaption>
+          </figure>
+        }
+      </mat-card-content>
+    </mat-card>
+  }
+</div>

@@ -38,6 +38,7 @@ app.MapGet("/health", () => Results.Ok());
 app.MapJobEndpoints();
 app.MapCvEndpoints();
 app.MapSourcingEndpoints();
+app.MapCycleEndpoints();
 
 await app.RunAsync();
 

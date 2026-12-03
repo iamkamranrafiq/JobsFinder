@@ -1,0 +1,60 @@
+:host {
+  display: block;
+}
+
+header p,
+h2 {
+  margin: 0 0 8px;
+}
+
+.file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+// Row sizing only applies on wide screens; below 600px .actions stacks the controls (D4-AC5).
+@media (min-width: 600px) {
+  .file-name {
+    flex: 1 1 10rem;
+  }
+}
+
+.progress {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+
+  p {
+    margin: 0;
+  }
+}
+
+.outcome {
+  display: grid;
+  gap: 12px;
+
+  p,
+  h3 {
+    margin: 0;
+  }
+}
+
+.screenshot {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+// A full-page screenshot can be very tall: it scrolls inside its frame and never widens the page.
+.screenshot-frame {
+  max-height: 640px;
+  overflow: auto;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: var(--mat-sys-corner-medium);
+
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}

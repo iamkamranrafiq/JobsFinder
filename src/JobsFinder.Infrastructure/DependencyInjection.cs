@@ -1,6 +1,7 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
 using JobsFinder.Application.Cv;
+using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
 using JobsFinder.Application.Sourcing;
 using JobsFinder.Infrastructure.Ai;
@@ -29,6 +30,7 @@ public static class DependencyInjection
         services.AddScoped<IJobPostingRepository, JobPostingRepository>();
         services.AddScoped<IFetchRunRepository, FetchRunRepository>();
         services.AddScoped<IApplyRunRepository, ApplyRunRepository>();
+        services.AddScoped<ICycleRepository, CycleRepository>();
         services.AddSingleton<ICvTextExtractor, CvTextExtractor>();
 
         services.AddAIProvider(configuration);

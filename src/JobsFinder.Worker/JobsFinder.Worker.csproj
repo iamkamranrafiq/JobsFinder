@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!--
+    The host that runs DryRun cycles (F0.4-BR1). It has the browser, so the API does not: the API queues a cycle, this
+    host takes it from the database and runs it. Not referenced by JobsFinder.Api.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JobsFinder.Application\JobsFinder.Application.csproj" />
+    <ProjectReference Include="..\JobsFinder.Infrastructure\JobsFinder.Infrastructure.csproj" />
+    <ProjectReference Include="..\JobsFinder.BrowserAutomation\JobsFinder.BrowserAutomation.csproj" />
+  </ItemGroup>
+
+</Project>

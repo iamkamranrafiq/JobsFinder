@@ -1,6 +1,7 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Cv;
+using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
 using JobsFinder.Domain.Sourcing;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<ApplyRun> ApplyRuns => Set<ApplyRun>();
 
     public DbSet<ApplyScreenshot> ApplyScreenshots => Set<ApplyScreenshot>();
+
+    public DbSet<Cycle> Cycles => Set<Cycle>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);

@@ -8,6 +8,7 @@ using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Sourcing;
 using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Cv;
+using JobsFinder.Worker;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -44,6 +45,8 @@ internal sealed class ApplyHost : IAsyncDisposable
 
     public IServiceProvider Services => _factory.Services;
 
+    public HttpClient CreateClient() => _factory.CreateClient();
+
     public static byte[] CvBytes { get; } = CvFixtures.TextPdf();
 
     public static CandidateProfileDataDto Profile { get; } = CandidateProfileDataDto.Empty with
@@ -60,7 +63,7 @@ internal sealed class ApplyHost : IAsyncDisposable
     };
 
     public static async Task<ApplyHost> StartAsync(
-        ApiFactory root, ApplySettings? settings = null, BrowserSettings? browser = null)
+        ApiFactory root, ApplySettings? settings = null, BrowserSettings? browser = null, CycleWorkerSettings? cycles = null)
     {
         var site = await FixtureSite.StartAsync();
         var logs = new LogSink();
@@ -83,6 +86,12 @@ internal sealed class ApplyHost : IAsyncDisposable
                 QuietTime = TimeSpan.FromMilliseconds(600),
                 MaxSettleTime = TimeSpan.FromSeconds(4),
             });
+
+            // JF-12: the cycle worker, as the worker host composes it, for tests that go through the cycle endpoints.
+            if (cycles is not null)
+            {
+                services.AddCycleWorker(cycles);
+            }
         }));
         return new ApplyHost(factory, site, logs, spy);
     }

@@ -21,7 +21,7 @@ describe('App', () => {
     ).toContain('JobsFinder');
   });
 
-  it('D4-AC3 renders a Material toolbar with the product name and CV/Jobs navigation', async () => {
+  it('D4-AC3 renders a Material toolbar with the product name and CV/Jobs/DryRun navigation', async () => {
     await TestBed.configureTestingModule({
       imports: [App],
       providers: [provideRouter([])],
@@ -37,6 +37,7 @@ describe('App', () => {
     expect(links.map((a) => [a.textContent?.trim(), a.getAttribute('href')])).toEqual([
       ['CV', '/cv'],
       ['Jobs', '/jobs'],
+      ['DryRun', '/dry-run'],
     ]);
     expect(el.querySelector('main.container router-outlet')).not.toBeNull();
   });

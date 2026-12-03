@@ -76,6 +76,19 @@
               }}</time>
             }
           </span>
+          @if (pickable() && posting.applyPath === 'AtsUrl') {
+            <span matListItemLine>
+              <button
+                mat-button
+                type="button"
+                [attr.aria-pressed]="pickedId() === posting.id"
+                [attr.aria-label]="'Pick ' + posting.title + ' at ' + posting.company"
+                (click)="picked.emit(posting)"
+              >
+                Pick
+              </button>
+            </span>
+          }
         </mat-list-item>
       } @empty {
         <mat-list-item class="muted wrap">{{

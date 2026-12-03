@@ -231,6 +231,19 @@ public sealed partial class NoSubmitPathTests
                 assembly.GetReferencedAssemblies(), a => a.Name is "Microsoft.Playwright" or "JobsFinder.BrowserAutomation"));
     }
 
+    /// <summary>
+    /// JF-12: the worker host composes the browser project but drives no page itself, and the API references neither.
+    /// </summary>
+    [Fact]
+    [Trait("REQ", "F0.4-BR1")]
+    public void Worker_UsesBrowserAutomationOnlyThroughItsRegistration_F0_3_BR1()
+    {
+        var worker = typeof(JobsFinder.Worker.CycleWorkerSettings).Assembly;
+
+        Assert.DoesNotContain(worker.GetReferencedAssemblies(), a => a.Name == "Microsoft.Playwright");
+        Assert.DoesNotContain(typeof(Program).Assembly.GetReferencedAssemblies(), a => a.Name == "JobsFinder.Worker");
+    }
+
     [GeneratedRegex(
         @"\.(click|submit|requestSubmit)\s*(\(|\.\s*(call|apply)\s*\()|\bdispatchEvent\s*\(|\bnew\s+(Mouse|Pointer|Keyboard|Submit|Touch|Input|Focus)Event\s*\(",
         RegexOptions.CultureInvariant)]
