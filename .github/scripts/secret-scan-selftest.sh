@@ -130,6 +130,38 @@ git_in "$dir" add -A
 git_in "$dir" commit -q -m "add key store"
 expect F1_7_AC3_KeyStoreFile_FailsScan "$dir" fail key-store-file
 
+# Names that git would C-quote, or that a newline would split (JF-42 rework 2, review M1). The random bytes go
+# straight into the index under that name, so no file system has to allow the name: Windows refuses '"' and
+# newlines in file names, and core.protectNTFS is switched off only inside this throwaway repo.
+commit_key_store_named() {
+  local dir=$1 name=$2 blob
+  blob=$(head -c 512 /dev/urandom | git -C "$dir" hash-object -w --stdin)
+  git_in "$dir" -c core.protectNTFS=false update-index --add --cacheinfo "100644,$blob,$name"
+  git_in "$dir" -c core.protectNTFS=false commit -q -m "add key store"
+  # Guard the test itself: the exact name, unusual bytes included, must be what was committed.
+  # (Compared in bash, not with grep -F, which would read a newline in the name as two patterns.)
+  local committed found=no
+  while IFS= read -r -d '' committed; do
+    [ "$committed" = "$name" ] && found=yes
+  done < <(git -C "$dir" ls-files -z)
+  if [ "$found" != yes ]; then
+    echo "FAIL setup: the name was not committed as given"
+    failures=$((failures + 1))
+  fi
+}
+
+dir=$(new_repo key-store-non-ascii)
+commit_key_store_named "$dir" "certs/M$(printf '\303\274')ller.p12"
+expect F1_7_AC3_KeyStoreFileWithNonAsciiName_FailsScan "$dir" fail key-store-file
+
+dir=$(new_repo key-store-quote)
+commit_key_store_named "$dir" 'certs/we"ird.pfx'
+expect F1_7_AC3_KeyStoreFileWithDoubleQuoteInName_FailsScan "$dir" fail key-store-file
+
+dir=$(new_repo key-store-newline)
+commit_key_store_named "$dir" "certs/two"$'\n'"lines.jks"
+expect F1_7_AC3_KeyStoreFileWithNewlineInName_FailsScan "$dir" fail key-store-file
+
 # --- negative control: the scan can pass, so the failures above mean something ------------------------------------
 
 dir=$(new_repo clean)

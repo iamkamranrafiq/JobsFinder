@@ -38,9 +38,13 @@ if [ "$code" -gt 1 ]; then
   exit "$code"
 fi
 
+# Path names are read NUL-separated (-z) and unquoted (core.quotePath=false). Otherwise git C-quotes names with
+# non-ASCII bytes, '"' or '\' (e.g. "M\303\274ller.p12"), so the extension would never match, and a newline in a
+# name would split it. grep -z keeps each NUL-terminated name whole, so `$` is the end of the name.
 # The range is a list of git log arguments on purpose (e.g. "-1 <sha>"), so it is split into words here.
 # shellcheck disable=SC2086
-stores=$(git -C "$repo" log -m --format= --name-only --diff-filter=AMR $range | grep -iE '\.(pfx|p12|jks|keystore|bcfks)$' | sort -u || true)
+stores=$(git -C "$repo" -c core.quotePath=false log -m -z --format= --name-only --diff-filter=AMR $range \
+  | { grep -zaiE '\.(pfx|p12|jks|keystore|bcfks)$' || true; } | sort -zu | tr '\0' '\n')
 if [ -n "$stores" ]; then
   echo "key-store-file: key store files must never be committed:"
   printf '%s\n' "$stores" | sed 's/^/  /'

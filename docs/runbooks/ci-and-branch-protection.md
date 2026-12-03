@@ -101,7 +101,9 @@ job is the PR check.
   caught. Its limits:
   - **Binary files are not scanned.** gitleaks skips binary content in git mode, so a token inside a binary file
     (an image, an archive, a compiled file) is not found. Key-store files (`.pfx`, `.p12`, `.jks`, `.keystore`,
-    `.bcfks`) are refused by name instead: committing one fails the scan whatever it contains. Keep binaries that
+    `.bcfks`) are refused by extension instead: committing one fails the scan whatever it contains, and whatever
+    characters its name has (non-ASCII, quotes, backslashes, newlines). A key store renamed to another extension is
+    not caught. Keep binaries that
     could hold credentials out of the repo; GitHub push protection (settings section 2) is a second layer.
   - **Commit messages are not scanned.** gitleaks reads diffs, not messages. Never paste a credential into a commit
     message or PR description.
