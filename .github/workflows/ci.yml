@@ -340,18 +340,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  dependency-review:
-    name: Dependency review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-          comment-summary-in-pr: never
+  # DISABLED by owner decision 2026-12-04 (JF-42): re-enable in the last phase - uncomment, add back to CI gate needs, enable Settings > Code security > Dependency graph.
+  # It fails with "Forbidden" while the repository's dependency graph is off. When re-enabling, also restore the gate's
+  # exception for this PR-only job (see the comment in the gate job) and the runbook's "Disabled for now" note.
+  # dependency-review:
+  #   name: Dependency review
+  #   if: github.event_name == 'pull_request'
+  #   runs-on: ubuntu-24.04
+  #   timeout-minutes: 10
+  #   permissions:
+  #     contents: read
+  #   steps:
+  #     - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+  #       with:
+  #         fail-on-severity: high
+  #         comment-summary-in-pr: never
 
   workflow-lint:
     name: Workflow lint
@@ -379,7 +382,10 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [dotnet, migrations, integration, client, e2e, e2e-stack, secret-scan, dependency-review, workflow-lint]
+    # dependency-review is disabled for now (see that job). To restore: add it back to this list, and in the step below
+    # re-add `EVENT: ${{ github.event_name }}` to env, `--arg ev "$EVENT"` to jq, and this filter after the first select:
+    # | select((.key == "dependency-review" and .value.result == "skipped" and $ev != "pull_request") | not)
+    needs: [dotnet, migrations, integration, client, e2e, e2e-stack, secret-scan, workflow-lint]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -387,13 +393,11 @@ jobs:
       - name: Every job succeeded (F1.7-BR1)
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
         run: |
-          # Skipped or cancelled counts as a failure. The one exception: dependency review only runs on PRs.
-          bad=$(jq -r --arg ev "$EVENT" '
+          # Anything but success fails the gate: failure, skipped and cancelled alike.
+          bad=$(jq -r '
             to_entries[]
             | select(.value.result != "success")
-            | select((.key == "dependency-review" and .value.result == "skipped" and $ev != "pull_request") | not)
             | "\(.key): \(.value.result)"' <<<"$NEEDS")
           if [ -n "$bad" ]; then
             echo "These jobs did not succeed:"

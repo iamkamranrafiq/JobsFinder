@@ -13,8 +13,19 @@ branch ruleset requires (F1.7-BR1).
 | E2E (stubbed) | Playwright project `chromium`: specs that stub the API, against `ng serve` |
 | E2E (compose stack) | `docker compose up --build` of the local-dev stack, then Playwright project `qa` against it |
 | Secret scan (AC3) | gitleaks over every commit the PR adds, plus a self-test that fake secrets fail the scan |
-| Dependency review | PRs only: fails on new dependencies with high or critical advisories |
+| ~~Dependency review~~ | **Disabled for now** (see below). When on: PRs only, fails on new dependencies with high or critical advisories |
 | Workflow lint | no secrets or elevated PR triggers, least privilege, SHA-pinned actions, clean Docker context; actionlint; zizmor |
+
+### Disabled for now: Dependency review
+
+Disabled by owner decision on 2026-12-04 (JF-42) to speed up development. It failed with "Forbidden" because the
+repository's dependency graph is off. Dependabot itself is unchanged. To re-enable it in the last phase:
+
+1. Turn on Settings > Code security > **Dependency graph**.
+2. In `.github/workflows/ci.yml`, uncomment the `dependency-review` job.
+3. In the `gate` job, add `dependency-review` back to `needs`, and restore the exception that lets this PR-only job be
+   skipped on push, schedule and manual runs. The exact lines are in the comment above `needs`.
+4. Remove this note and the strikethrough in the table above.
 
 ## Settings the owner applies by hand
 
