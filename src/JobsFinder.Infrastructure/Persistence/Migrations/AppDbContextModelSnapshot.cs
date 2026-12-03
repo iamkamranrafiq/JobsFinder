@@ -167,6 +167,56 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                     b.ToTable("cv_documents", (string)null);
                 });
 
+            modelBuilder.Entity("JobsFinder.Domain.Cycles.Cycle", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ApplyRunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("JobPostingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplyRunId");
+
+                    b.HasIndex("JobPostingId");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("cycles", (string)null);
+                });
+
             modelBuilder.Entity("JobsFinder.Domain.Jobs.Job", b =>
                 {
                     b.Property<Guid>("Id")
@@ -354,6 +404,20 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("CvDocumentId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("JobsFinder.Domain.Cycles.Cycle", b =>
+                {
+                    b.HasOne("JobsFinder.Domain.Applying.ApplyRun", null)
+                        .WithMany()
+                        .HasForeignKey("ApplyRunId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("JobsFinder.Domain.Sourcing.JobPosting", null)
+                        .WithMany()
+                        .HasForeignKey("JobPostingId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 #pragma warning restore 612, 618

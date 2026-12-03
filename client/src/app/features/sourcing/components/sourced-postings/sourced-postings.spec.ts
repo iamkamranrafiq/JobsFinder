@@ -88,3 +88,79 @@ describe('SourcedPostings leaving the route', () => {
     expect(text()).not.toContain('Fetch finished');
   });
 });
+
+/** JF-12 (F0.4): the DryRun page picks a job from this list; the Jobs page does not. */
+describe('SourcedPostings picking', () => {
+  const posting = (id: string, applyPath: 'AtsUrl' | 'Email') => ({
+    id,
+    source: 'apify',
+    company: 'Acme',
+    title: `Engineer ${id}`,
+    location: null,
+    isRemote: false,
+    applyUrl:
+      applyPath === 'AtsUrl'
+        ? 'https://job-boards.greenhouse.io/acme/jobs/1'
+        : 'mailto:jobs@example.com',
+    applyPath,
+    postedAt: null,
+    createdAt: '2026-12-03T10:00:00Z',
+  });
+  const page = {
+    items: [posting('a', 'AtsUrl'), posting('b', 'Email')],
+    page: 1,
+    pageSize: 20,
+    totalCount: 2,
+  };
+
+  function render(pickable: boolean) {
+    TestBed.configureTestingModule({
+      providers: [
+        SourcingStore,
+        {
+          provide: SourcingApi,
+          useValue: {
+            sourceStatus: () => of({ state: 'NeverRun', lastRun: null, currentFetchId: null }),
+            postings: () => of(page),
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(SourcedPostings);
+    fixture.componentRef.setInput('pickable', pickable);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  const buttons = (element: HTMLElement) =>
+    Array.from(element.querySelectorAll('button')).filter((b) =>
+      b.textContent?.trim().startsWith('Pick'),
+    );
+
+  it('F0.4-AC1 offers Pick only on rows with an ATS link, and only when asked to', () => {
+    expect(buttons(render(false).nativeElement)).toHaveLength(0);
+
+    TestBed.resetTestingModule();
+    const fixture = render(true);
+    const picks = buttons(fixture.nativeElement);
+
+    expect(picks).toHaveLength(1);
+    expect(picks[0].getAttribute('aria-label')).toBe('Pick Engineer a at Acme');
+  });
+
+  it('F0.4-AC1 emits the picked posting and shows it as pressed', () => {
+    const fixture = render(true);
+    const picked: string[] = [];
+    fixture.componentInstance.picked.subscribe((p) => picked.push(p.id));
+
+    buttons(fixture.nativeElement)[0].click();
+    fixture.componentRef.setInput('pickedId', 'a');
+    fixture.detectChanges();
+
+    expect(picked).toEqual(['a']);
+    const pressed = buttons(fixture.nativeElement)[0];
+    expect(pressed.getAttribute('aria-pressed')).toBe('true');
+    // The visible text stays in the accessible name (WCAG 2.5.3); the state is aria-pressed.
+    expect(pressed.textContent?.trim()).toBe('Pick');
+  });
+});

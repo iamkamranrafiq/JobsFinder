@@ -5,6 +5,7 @@
     <Project Path="src/JobsFinder.BrowserAutomation/JobsFinder.BrowserAutomation.csproj" />
     <Project Path="src/JobsFinder.Domain/JobsFinder.Domain.csproj" />
     <Project Path="src/JobsFinder.Infrastructure/JobsFinder.Infrastructure.csproj" />
+    <Project Path="src/JobsFinder.Worker/JobsFinder.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/JobsFinder.IntegrationTests/JobsFinder.IntegrationTests.csproj" />
