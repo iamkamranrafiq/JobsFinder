@@ -363,6 +363,8 @@ jobs:
           persist-credentials: false
       - name: Least privilege, pinned actions, clean Docker context (F1.7-BR3)
         run: .github/scripts/check-workflows.sh
+      - name: Self-test of the workflow guard
+        run: .github/scripts/check-workflows-selftest.sh
       - name: actionlint
         run: |
           .github/scripts/install-tool.sh \

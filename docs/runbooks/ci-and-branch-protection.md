@@ -96,11 +96,25 @@ job is the PR check.
   own answer, for example an AppArmor profile for the Chromium binary.
 - **Nightly runs.** GitHub disables scheduled workflows after 60 days without repository activity. Re-enable them on
   the Actions tab if that happens.
+- **What the secret scan covers, and what it does not.** It scans the text diff of every commit in the PR,
+  including the diff of merge commits against each parent, so a secret typed while resolving a merge conflict is
+  caught. Its limits:
+  - **Binary files are not scanned.** gitleaks skips binary content in git mode, so a token inside a binary file
+    (an image, an archive, a compiled file) is not found. Key-store files (`.pfx`, `.p12`, `.jks`, `.keystore`,
+    `.bcfks`) are refused by name instead: committing one fails the scan whatever it contains. Keep binaries that
+    could hold credentials out of the repo; GitHub push protection (settings section 2) is a second layer.
+  - **Commit messages are not scanned.** gitleaks reads diffs, not messages. Never paste a credential into a commit
+    message or PR description.
+  - A merge of `master` into a PR branch is scanned against both parents, so a finding that already sits in an
+    older part of `master` could show up on that merge. Every change on `master` has passed this scan since JF-42,
+    so this is not expected; if it happens, fix the finding on `master` rather than allowlisting it.
 - **Whole-history secret scan.** The nightly run also scans the whole history as a report, not a gate (input for
   JF-149). At the time of JF-42 it reports one finding: the clearly fake test sentinel `Token` constant in
-  `tests/JobsFinder.IntegrationTests/QA/JF-7/SecurityAndMigrationQaTests.cs` (rule `generic-api-key`).
+  `tests/JobsFinder.IntegrationTests/QA/JF-7/SecurityAndMigrationQaTests.cs` (rule `generic-api-key`), listed twice: once for
+  the commit that added it and once for the merge commit that brought it into `master`.
 - **Local runs (Git Bash):**
   - `GITLEAKS=<path-to-gitleaks> .github/scripts/secret-scan-selftest.sh`
   - `.github/scripts/check-migrations-selftest.sh`
   - `.github/scripts/check-migrations.sh . origin/master HEAD`
   - `.github/scripts/check-workflows.sh`
+  - `.github/scripts/check-workflows-selftest.sh`

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # F1.7-BR3 guards for the CI itself and for the Docker build context:
-#   - no workflow uses pull_request_target or reads secrets.* (the gate runs PR code, so it must never hold secrets)
+#   - no workflow uses pull_request_target or reads the secrets context in any expression (secrets.X, secrets['X'],
+#     toJSON(secrets)): the gate runs PR code, so it must never hold secrets
 #   - every workflow sets top-level `permissions: {}` (jobs then ask for the least they need)
 #   - every third-party action is pinned to a full 40-character commit SHA
 #   - the root .dockerignore keeps secrets, working notes and build output out of image build contexts
@@ -29,7 +30,8 @@ if [ "${#workflows[@]}" -eq 0 ]; then
   exit 1
 fi
 
-hits=$(grep -nE 'pull_request_target|\$\{\{[^}]*secrets\.' "${workflows[@]}" || true)
+# Any expression that names the secrets context: secrets.X, secrets['X'], toJSON(secrets), ${{secrets}} ...
+hits=$(grep -nE 'pull_request_target|\$\{\{([^}]*[^A-Za-z0-9_.-])?secrets([^A-Za-z0-9_-]|$)' "${workflows[@]}" || true)
 check F1_7_BR3_Workflows_HaveNoPullRequestTargetOrSecrets "$([ -z "$hits" ] && echo yes || echo no)" "$hits"
 
 missing=""

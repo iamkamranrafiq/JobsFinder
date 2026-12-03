@@ -41,11 +41,12 @@ commit_file() {
   git_in "$dir" commit -q -m "add $path"
 }
 
-# expect <case-name> <dir> fail <rule-id> | expect <case-name> <dir> pass
+# expect <case-name> <dir> fail <rule-id> [base] | expect <case-name> <dir> pass [base]
+# The range scanned is <base>..HEAD; base defaults to the repo's first commit.
 expect() {
-  local name=$1 dir=$2 want=$3 rule=${4:-}
-  local base report code
-  base=$(git -C "$dir" rev-list --max-parents=0 HEAD)
+  local name=$1 dir=$2 want=$3 rule=${4:-} base=${5:-}
+  local report code
+  [ -n "$base" ] || base=$(git -C "$dir" rev-list --max-parents=0 HEAD)
   report="$dir.report.json"
   set +e
   "$here/secret-scan.sh" "$dir" "$base..HEAD" "$report" >"$dir.log" 2>&1
@@ -54,7 +55,7 @@ expect() {
 
   if [ "$want" = pass ] && [ "$code" -eq 0 ]; then
     echo "PASS $name"
-  elif [ "$want" = fail ] && [ "$code" -eq 1 ] && grep -q "\"RuleID\": \"$rule\"" "$report" 2>/dev/null; then
+  elif [ "$want" = fail ] && [ "$code" -eq 1 ] && { grep -q "\"RuleID\": \"$rule\"" "$report" 2>/dev/null || grep -q "^$rule:" "$dir.log"; }; then
     echo "PASS $name (found $rule, scan exit 1)"
   else
     echo "FAIL $name: wanted $want${rule:+ ($rule)}, scan exited $code"
@@ -96,11 +97,47 @@ git_in "$dir" rm -q src/settings.ts
 git_in "$dir" commit -q -m "remove it again"
 expect F1_7_AC3_SecretAddedThenRemovedInLaterCommit_StillFailsScan "$dir" fail github-pat
 
+# A secret typed only while resolving a merge conflict lives in the merge commit alone (JF-42 rework, QA Q1).
+# The PR branch merges its base; the range is <base tip>..HEAD, as in CI.
+merge_repo() {
+  local dir resolution=$2
+  dir=$(new_repo "$1")
+  git_in "$dir" branch -q -M main
+  commit_file "$dir" src/settings.ts "export const mode = 'base';"
+  git_in "$dir" checkout -q -b feature
+  commit_file "$dir" src/settings.ts "export const mode = 'feature';"
+  git_in "$dir" checkout -q main
+  commit_file "$dir" src/settings.ts "export const mode = 'main';"
+  git_in "$dir" checkout -q feature
+  git_in "$dir" merge -q main >/dev/null 2>&1 || true
+  printf '%s
+' "$resolution" >"$dir/src/settings.ts"
+  git_in "$dir" add -A
+  git_in "$dir" commit -q --no-edit
+  printf '%s
+' "$dir"
+}
+
+dir=$(merge_repo merge-conflict "$marker
+export const mode = 'merged'; export const token = '$(fake_github_token)';")
+expect F1_7_AC3_SecretOnlyInMergeConflictResolution_FailsScan "$dir" fail github-pat "$(git -C "$dir" rev-parse main)"
+
+# Binary files are not scanned by gitleaks; key stores are refused by name (JF-42 rework, QA Q2).
+dir=$(new_repo key-store)
+mkdir -p "$dir/certs"
+head -c 512 /dev/urandom >"$dir/certs/service.p12"
+git_in "$dir" add -A
+git_in "$dir" commit -q -m "add key store"
+expect F1_7_AC3_KeyStoreFile_FailsScan "$dir" fail key-store-file
+
 # --- negative control: the scan can pass, so the failures above mean something ------------------------------------
 
 dir=$(new_repo clean)
 commit_file "$dir" src/app.ts "export const greeting = 'hello';"
 expect F1_7_AC3_CleanCommit_PassesScan "$dir" pass
+
+dir=$(merge_repo clean-merge "export const mode = 'merged';")
+expect F1_7_AC3_CleanMergeOfBase_PassesScan "$dir" pass "$(git -C "$dir" rev-parse main)"
 
 # --- the committed local-dev password is accepted, but only that value (D6) ---------------------------------------
 
