@@ -27,6 +27,21 @@ public class JobTests
             Job.Create("Dev", "Acme", null, RemotePolicy.Remote, Url, Now.AddMinutes(1), Now));
     }
 
+    /// <summary>
+    /// JF-42: PostgreSQL keeps whole microseconds, so the job returned by POST must already hold the value a GET reads back.
+    /// </summary>
+    [Fact]
+    public void Create_TimestampsWithSubMicrosecondTicks_AreTruncatedToStoragePrecision_JF42()
+    {
+        var now = Now.AddTicks(7);
+        var postedAt = Now.AddDays(-1).AddTicks(TimeSpan.TicksPerMicrosecond + 3);
+
+        var job = Job.Create("Dev", "Acme", null, RemotePolicy.Remote, Url, postedAt, now);
+
+        Assert.Equal(Now.AddDays(-1).AddTicks(TimeSpan.TicksPerMicrosecond), job.PostedAt);
+        Assert.Equal(Now, job.CreatedAt);
+    }
+
     [Theory]
     [InlineData("", "Acme")]
     [InlineData("Dev", " ")]

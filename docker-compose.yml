@@ -5,8 +5,9 @@ services:
       POSTGRES_DB: jobsfinder
       POSTGRES_USER: jobsfinder
       POSTGRES_PASSWORD: jobsfinder_dev
+    # Published on this machine only: the local dev password is in this file.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +24,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__JobsFinder: Host=db;Port=5432;Database=jobsfinder;Username=jobsfinder;Password=jobsfinder_dev
     ports:
-      - "5080:8080"
+      - "127.0.0.1:5080:8080"
     depends_on:
       db:
         condition: service_healthy
@@ -32,7 +33,7 @@ services:
     build:
       context: client
     ports:
-      - "4200:80"
+      - "127.0.0.1:4200:80"
     depends_on:
       - api
 

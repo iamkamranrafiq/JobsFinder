@@ -1,0 +1,7 @@
+# Secret scanning for the PR gate (F1.7-AC3), run by .github/scripts/secret-scan.sh.
+# The default gitleaks rules, with nothing allowlisted. Any allowlist added here must be reviewed:
+# .github/scripts/secret-scan-selftest.sh checks that fake secrets still fail the scan.
+title = "JobsFinder"
+
+[extend]
+useDefault = true

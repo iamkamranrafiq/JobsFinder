@@ -61,8 +61,8 @@ public sealed class Job
             Location = string.IsNullOrWhiteSpace(location) ? null : location.Trim(),
             RemotePolicy = remotePolicy,
             Url = url,
-            PostedAt = postedAt,
-            CreatedAt = now,
+            PostedAt = StoragePrecision.ToMicroseconds(postedAt),
+            CreatedAt = StoragePrecision.ToMicroseconds(now),
         };
     }
 }
