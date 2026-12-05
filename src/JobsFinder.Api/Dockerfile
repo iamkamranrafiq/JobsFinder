@@ -5,7 +5,7 @@ COPY global.json Directory.Build.props .editorconfig JobsFinder.slnx ./
 COPY src/ src/
 RUN dotnet publish src/JobsFinder.Api/JobsFinder.Api.csproj -c Release -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY --from=build /app .
 EXPOSE 8080
