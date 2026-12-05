@@ -65,6 +65,6 @@ internal sealed partial class StubAIProvider : IAIProvider
     [GeneratedRegex(@"https?://[^\s<>""]+", RegexOptions.IgnoreCase)]
     private static partial Regex UrlPattern();
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Stub AI provider is active: CV parsing returns a minimal profile. Configure AI:Anthropic:ApiKey for real parsing.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Stub AI provider is active: CV parsing returns a minimal profile. Set AI:Provider and the matching API key for real parsing.")]
     private static partial void LogStubActive(ILogger logger);
 }

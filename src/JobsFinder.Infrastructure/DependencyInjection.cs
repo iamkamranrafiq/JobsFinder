@@ -79,6 +79,27 @@ public static class DependencyInjection
                 });
                 break;
 
+            case AIProviderKind.Gemini:
+                // JF-175-AC2: a missing key does not stop startup; each call fails as "unavailable" instead.
+                // Egress: the adapter may only reach the Gemini API host, and never follows redirects.
+                if (!options.Gemini.IsAllowedEndpoint())
+                {
+                    throw new InvalidOperationException(
+                        $"AI:Gemini:BaseUrl must be https://{GeminiOptions.AllowedHost}/.");
+                }
+
+                services.AddHttpClient<IAIProvider, GeminiAIProvider>(client =>
+                    {
+                        client.BaseAddress = options.Gemini.BaseUrl;
+                        client.Timeout = TimeSpan.FromSeconds(options.Gemini.TimeoutSeconds);
+                    })
+                    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                    {
+                        UseCookies = false,
+                        AllowAutoRedirect = false,
+                    });
+                break;
+
             default:
                 services.AddSingleton<IAIProvider, StubAIProvider>();
                 break;
