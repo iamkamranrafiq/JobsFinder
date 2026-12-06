@@ -62,6 +62,7 @@ public static class DependencyInjection
     {
         var options = configuration.GetSection(AIOptions.SectionName).Get<AIOptions>() ?? new AIOptions();
         services.AddSingleton(options);
+        services.AddHostedService<AIProviderStartupLog>();
 
         switch (options.ResolveProvider())
         {
