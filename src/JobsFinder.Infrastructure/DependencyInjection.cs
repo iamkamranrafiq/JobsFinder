@@ -88,16 +88,19 @@ public static class DependencyInjection
                         $"AI:Gemini:BaseUrl must be https://{GeminiOptions.AllowedHost}/.");
                 }
 
-                services.AddHttpClient<IAIProvider, GeminiAIProvider>(client =>
-                    {
-                        client.BaseAddress = options.Gemini.BaseUrl;
-                        client.Timeout = TimeSpan.FromSeconds(options.Gemini.TimeoutSeconds);
-                    })
-                    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-                    {
-                        UseCookies = false,
-                        AllowAutoRedirect = false,
-                    });
+                services.AddProviderHttpClient<GeminiAIProvider>(options.Gemini.BaseUrl, options.Gemini.TimeoutSeconds);
+                break;
+
+            case AIProviderKind.OpenAI:
+                // JF-176-AC2: a missing key does not stop startup; each call fails as "unavailable" instead.
+                // Egress: the adapter may only reach the OpenAI API host, and never follows redirects.
+                if (!options.OpenAI.IsAllowedEndpoint())
+                {
+                    throw new InvalidOperationException(
+                        $"AI:OpenAI:BaseUrl must be https://{OpenAIOptions.AllowedHost}/.");
+                }
+
+                services.AddProviderHttpClient<OpenAIAIProvider>(options.OpenAI.BaseUrl, options.OpenAI.TimeoutSeconds);
                 break;
 
             default:
@@ -105,4 +108,18 @@ public static class DependencyInjection
                 break;
         }
     }
+
+    /// <summary>A typed AI client that keeps no cookies and never follows a redirect off the allowed host.</summary>
+    private static void AddProviderHttpClient<TProvider>(this IServiceCollection services, Uri baseUrl, int timeoutSeconds)
+        where TProvider : class, IAIProvider =>
+        services.AddHttpClient<IAIProvider, TProvider>(client =>
+            {
+                client.BaseAddress = baseUrl;
+                client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                UseCookies = false,
+                AllowAutoRedirect = false,
+            });
 }

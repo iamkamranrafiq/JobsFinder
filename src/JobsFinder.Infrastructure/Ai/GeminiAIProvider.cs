@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -70,7 +69,7 @@ internal sealed partial class GeminiAIProvider(
             if (!response.IsSuccessStatusCode)
             {
                 var status = (int)response.StatusCode;
-                LogProviderError(logger, status, ClassifyStatus(response.StatusCode));
+                LogProviderError(logger, status, AIProviderHttp.ClassifyStatus(response.StatusCode));
                 throw new AIProviderException($"The AI provider returned HTTP {status}.");
             }
 
@@ -183,15 +182,6 @@ internal sealed partial class GeminiAIProvider(
 
         return text.ToString();
     }
-
-    internal static string ClassifyStatus(HttpStatusCode status) => status switch
-    {
-        HttpStatusCode.TooManyRequests => "RateLimited",
-        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Unauthorized",
-        HttpStatusCode.BadRequest => "BadRequest",
-        >= HttpStatusCode.InternalServerError => "ServerError",
-        _ => "Other",
-    };
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Gemini API returned HTTP {StatusCode} ({ErrorType})")]
     private static partial void LogProviderError(ILogger logger, int statusCode, string errorType);
