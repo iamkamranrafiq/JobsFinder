@@ -74,7 +74,7 @@ public sealed class GeminiProviderQaTests(ApiFactory factory)
         var sent = Assert.Single(host.Fake.Requests);
         Assert.Equal(HttpMethod.Post, sent.Method);
         Assert.Equal(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             sent.Uri.GetLeftPart(UriPartial.Path));
         Assert.DoesNotContain(host.Key, sent.Uri.ToString(), StringComparison.Ordinal);
         Assert.Equal(host.Key, sent.Headers["x-goog-api-key"]);

@@ -56,16 +56,28 @@ public sealed class GeminiOptions
 
     public string? ApiKey { get; set; }
 
-    /// <summary>A Flash-class model on the free tier; override with AI:Gemini:Model.</summary>
-    public string Model { get; set; } = "gemini-2.5-flash";
+    /// <summary>
+    /// A generally available Flash-class model on the free tier (Google's replacement for the retired
+    /// gemini-2.5-flash, checked 2026-12); override with AI:Gemini:Model.
+    /// </summary>
+    public string Model { get; set; } = "gemini-3.5-flash-lite";
 
     public int MaxTokens { get; set; } = 8192;
 
     /// <summary>Per-request timeout; the CV parse budget (55 s) still bounds the whole upload.</summary>
     public int TimeoutSeconds { get; set; } = 45;
 
-    /// <summary>Thinking tokens per call; 0 turns thinking off for speed. Null leaves the model default.</summary>
-    public int? ThinkingBudget { get; set; } = 0;
+    /// <summary>
+    /// <c>thinkingConfig.thinkingBudget</c> (Gemini 2.5 models), sent only when set. Null, the default, sends no
+    /// budget so the model's own default applies; Gemini 3.x models reject a budget they do not support.
+    /// </summary>
+    public int? ThinkingBudget { get; set; }
+
+    /// <summary>
+    /// <c>thinkingConfig.thinkingLevel</c> (Gemini 3.x models, e.g. <c>minimal</c>, <c>low</c>, <c>medium</c>,
+    /// <c>high</c>), sent only when set. Null or blank, the default, leaves the model's own default.
+    /// </summary>
+    public string? ThinkingLevel { get; set; }
 
     /// <summary>True when <see cref="BaseUrl"/> is https on <see cref="AllowedHost"/>.</summary>
     public bool IsAllowedEndpoint() => AIProviderHttp.IsAllowedEndpoint(BaseUrl, AllowedHost);

@@ -99,9 +99,21 @@ internal sealed partial class GeminiAIProvider(
             ["temperature"] = 0,
         };
 
+        // JF-179-AC3: thinking settings are sent only when explicitly configured; by default the model decides.
+        var thinkingConfig = new JsonObject();
         if (gemini.ThinkingBudget is { } thinkingBudget)
         {
-            generationConfig["thinkingConfig"] = new JsonObject { ["thinkingBudget"] = thinkingBudget };
+            thinkingConfig["thinkingBudget"] = thinkingBudget;
+        }
+
+        if (!string.IsNullOrWhiteSpace(gemini.ThinkingLevel))
+        {
+            thinkingConfig["thinkingLevel"] = gemini.ThinkingLevel.Trim();
+        }
+
+        if (thinkingConfig.Count > 0)
+        {
+            generationConfig["thinkingConfig"] = thinkingConfig;
         }
 
         return new JsonObject

@@ -60,7 +60,8 @@ public class GeminiAIProviderTests
         Assert.Equal(JsonNode.Parse(CandidateProfileSchema.Json)!.ToJsonString(), config["responseJsonSchema"]!.ToJsonString());
         Assert.Equal(1234, config["maxOutputTokens"]!.GetValue<int>());
         Assert.Equal(0, config["temperature"]!.GetValue<int>());
-        Assert.Equal(0, config["thinkingConfig"]!["thinkingBudget"]!.GetValue<int>());
+        // JF-179-AC3/AC5: no thinking setting is sent unless one is configured.
+        Assert.Null(config["thinkingConfig"]);
     }
 
     [Fact]
