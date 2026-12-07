@@ -1,5 +1,7 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
+using JobsFinder.Application.Cv;
+using JobsFinder.Application.Jobs;
 using JobsFinder.Application.Sourcing;
 
 namespace JobsFinder.UnitTests.Architecture;
@@ -7,9 +9,6 @@ namespace JobsFinder.UnitTests.Architecture;
 /// <summary>Type-level checks of the dependency rule. A failure here fails the CI gate (F1.4-AC1).</summary>
 public class LayerDependencyTests
 {
-    /// <summary>Outbound ports whose adapters must live in an outer project and be chosen by DI and configuration.</summary>
-    private static readonly Type[] AdapterPorts = [typeof(IAIProvider), typeof(IJobSource), typeof(IBrowserAutomationService)];
-
     [Fact]
     [Trait("REQ", "F1.4-AC1")]
     [Trait("REQ", "F1.4-BR1")]
@@ -49,13 +48,33 @@ public class LayerDependencyTests
     [Trait("REQ", "F1.4-BR3")]
     public void InnerLayers_ContainNoAdapterImplementations_F1_4_BR3()
     {
-        var adapters = new[] { LayerRules.DomainAssembly, LayerRules.ApplicationAssembly }
-            .SelectMany(assembly => assembly.GetTypes())
-            .Where(type => type is { IsClass: true, IsAbstract: false })
-            .Where(type => AdapterPorts.Any(port => port.IsAssignableFrom(type)))
-            .Select(type => type.FullName)
-            .ToList();
+        var adapters = LayerRules.PortImplementations(
+            [LayerRules.DomainAssembly, LayerRules.ApplicationAssembly], LayerRules.ApplicationPorts());
 
         Assert.True(adapters.Count == 0, "Adapters belong in an outer project, chosen by DI and configuration: " + string.Join(", ", adapters));
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.4-BR3")]
+    public void ApplicationPorts_DiscoversEveryOutboundPort_F1_4_BR3()
+    {
+        // Guard self-test: ports are found by reflection, including ones that were never listed by hand.
+        var ports = LayerRules.ApplicationPorts();
+
+        Assert.All(
+            [typeof(IAIProvider), typeof(IJobSource), typeof(IBrowserAutomationService), typeof(IFormSession),
+             typeof(ICvTextExtractor), typeof(IFetchRunner), typeof(IUnitOfWork), typeof(IJobRepository)],
+            port => Assert.Contains(port, ports));
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.4-BR3")]
+    public void AdapterRule_FlagsClassImplementingAPort_F1_4_BR3()
+    {
+        // Guard self-test: the fixture implements IFetchRunner, so the rule must report it.
+        var adapters = LayerRules.PortImplementations(
+            [typeof(Fixtures.PortAdapterFixture).Assembly], LayerRules.ApplicationPorts());
+
+        Assert.Contains(typeof(Fixtures.PortAdapterFixture).FullName, adapters);
     }
 }

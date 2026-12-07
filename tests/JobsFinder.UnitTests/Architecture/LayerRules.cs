@@ -118,6 +118,22 @@ internal static class LayerRules
         return violations;
     }
 
+    /// <summary>
+    /// Every interface Application declares: its outbound ports (AI, job source, browser, CV extraction, fetch runner,
+    /// persistence). Discovered by reflection so a new port is covered without editing this list (F1.4-BR3).
+    /// </summary>
+    public static Type[] ApplicationPorts() =>
+        [.. ApplicationAssembly.GetTypes().Where(type => type.IsInterface)];
+
+    /// <summary>Full names of the concrete classes in <paramref name="assemblies"/> that implement any of <paramref name="ports"/>.</summary>
+    public static IReadOnlyList<string> PortImplementations(Assembly[] assemblies, Type[] ports) =>
+        [.. assemblies
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => type is { IsClass: true, IsAbstract: false })
+            .Where(type => type.GetInterfaces().Any(implemented => ports.Contains(
+                implemented.IsGenericType ? implemented.GetGenericTypeDefinition() : implemented)))
+            .Select(type => type.FullName ?? type.Name)];
+
     public static XDocument LoadProject(string projectName)
     {
         var path = Path.Combine(FindRepositoryRoot(), "src", projectName, projectName + ".csproj");
