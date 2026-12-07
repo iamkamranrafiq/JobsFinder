@@ -19,6 +19,19 @@ public sealed class GeminiDefaultsQaTests(ApiFactory factory)
 {
     private const string DefaultModel = "gemini-3.5-flash-lite";
 
+    private static string ApiAppsettingsPath()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "JobsFinder.slnx")))
+            {
+                return Path.Combine(dir.FullName, "src", "JobsFinder.Api", "appsettings.json");
+            }
+        }
+
+        throw new InvalidOperationException("JobsFinder.slnx not found above " + AppContext.BaseDirectory);
+    }
+
     private static HttpResponseMessage Ok() => new(HttpStatusCode.OK)
     {
         Content = new StringContent(
@@ -81,7 +94,8 @@ public sealed class GeminiDefaultsQaTests(ApiFactory factory)
     [Trait("REQ", "JF-179-AC2")]
     public void TC03_DefaultModel_InAppsettingsAndCode_IsCurrentNotRetired()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        // Read the Api's own file: the test output holds whichever appsettings.json was copied last (Api or Worker).
+        var path = ApiAppsettingsPath();
         var config = new ConfigurationBuilder().AddJsonFile(path, optional: false).Build();
         var configured = config["AI:Gemini:Model"];
         Assert.Equal(DefaultModel, configured);
