@@ -105,7 +105,11 @@ internal sealed class EgressGate : IAsyncDisposable
             {
                 browser = await _listener.AcceptSocketAsync(_stop.Token);
             }
-            catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException)
+            // DisposeAsync cancels _stop and then stops the listener. If this loop gets back to
+            // AcceptSocketAsync after the stop, the listener throws InvalidOperationException
+            // ("Not listening") instead of a cancellation, so treat that as shutdown too.
+            catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException
+                || (e is InvalidOperationException && _stop.IsCancellationRequested))
             {
                 return;
             }
