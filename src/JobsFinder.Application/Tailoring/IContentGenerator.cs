@@ -1,3 +1,4 @@
+using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Matching;
 using JobsFinder.Application.Sourcing;
@@ -7,7 +8,9 @@ namespace JobsFinder.Application.Tailoring;
 /// <summary>
 /// Tailors the CV and writes the cover letter or outreach email and the screening answers (spec 3.9, 3.13). It reorders
 /// and rephrases real profile content and never adds skills or experience. Implemented in an outer project
-/// (e.g. AiContentGenerator, Opus-class per F1.4-BR2); tests use fakes.
+/// (e.g. AiContentGenerator, Opus-class per F1.4-BR2); tests use fakes. Answers are validated with
+/// <see cref="TailoringSchemas"/>; when the model is unavailable or still answers outside the schema after retries,
+/// <see cref="TailorAsync"/> throws <see cref="AIProviderException"/>, and the loop records that posting as failed.
 /// </summary>
 public interface IContentGenerator
 {

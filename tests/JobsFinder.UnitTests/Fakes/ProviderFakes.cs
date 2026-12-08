@@ -66,6 +66,9 @@ internal sealed class FakeMatchEngine(CallLog? log = null) : IMatchEngine
 
     public Func<SourcedPosting, int> ScoreFor { get; set; } = _ => 85;
 
+    /// <summary>Thrown instead of scoring when it returns an exception for the posting.</summary>
+    public Func<SourcedPosting, Exception?> FailsWith { get; set; } = _ => null;
+
     public List<SourcedPosting> Scored { get; } = [];
 
     public PreFilterResult PreFilter(SourcedPosting posting, CandidateProfileSnapshot profile)
@@ -77,6 +80,11 @@ internal sealed class FakeMatchEngine(CallLog? log = null) : IMatchEngine
     public Task<MatchResult> ScoreAsync(SourcedPosting posting, CandidateProfileSnapshot profile, CancellationToken cancellationToken)
     {
         _log.Add("score:" + posting.ExternalId, cancellationToken);
+        if (FailsWith(posting) is { } error)
+        {
+            return Task.FromException<MatchResult>(error);
+        }
+
         Scored.Add(posting);
         return Task.FromResult(new MatchResult(ScoreFor(posting), ["skills match"], [], true));
     }
@@ -90,6 +98,9 @@ internal sealed class FakeContentGenerator(CallLog? log = null) : IContentGenera
     public IReadOnlyList<ScreeningAnswer> Answers { get; set; } =
         [new ScreeningAnswer("Notice period?", "One month", "preferences.noticePeriod")];
 
+    /// <summary>Thrown instead of tailoring when it returns an exception for the posting.</summary>
+    public Func<SourcedPosting, Exception?> FailsWith { get; set; } = _ => null;
+
     public Task<TailoredContent> TailorAsync(
         SourcedPosting posting,
         CandidateProfileSnapshot profile,
@@ -97,6 +108,11 @@ internal sealed class FakeContentGenerator(CallLog? log = null) : IContentGenera
         CancellationToken cancellationToken)
     {
         _log.Add("tailor:" + posting.ExternalId, cancellationToken);
+        if (FailsWith(posting) is { } error)
+        {
+            return Task.FromException<TailoredContent>(error);
+        }
+
         return Task.FromResult(new TailoredContent(new TailoredCv("Summary", ["Highlight"], ["C#"]), "Dear team", Answers));
     }
 }
@@ -112,6 +128,9 @@ internal sealed class FakeApplicationChannel(string name = "fake-channel", CallL
 
     public HandOffReason? HandOff { get; set; }
 
+    /// <summary>Thrown instead of preparing when it returns an exception for the posting.</summary>
+    public Func<SourcedPosting, Exception?> FailsWith { get; set; } = _ => null;
+
     public List<ApplicationDraft> Prepared { get; } = [];
 
     public bool CanHandle(SourcedPosting posting) => Handles(posting);
@@ -119,6 +138,11 @@ internal sealed class FakeApplicationChannel(string name = "fake-channel", CallL
     public Task<PreparedApplication> PrepareAsync(ApplicationDraft draft, CancellationToken cancellationToken)
     {
         _log.Add("prepare:" + draft.Posting.ExternalId, cancellationToken);
+        if (FailsWith(draft.Posting) is { } error)
+        {
+            return Task.FromException<PreparedApplication>(error);
+        }
+
         Prepared.Add(draft);
         return Task.FromResult(new PreparedApplication(draft, Name, HandOff));
     }

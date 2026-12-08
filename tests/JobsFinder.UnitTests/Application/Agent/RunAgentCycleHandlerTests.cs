@@ -1,3 +1,4 @@
+using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Agent;
 using JobsFinder.Application.Applying;
 using JobsFinder.Application.Notifications;
@@ -54,8 +55,8 @@ public sealed class RunAgentCycleHandlerTests
         var record = Assert.Single(report.Applications);
         Assert.Equal(record, Assert.Single(_tracker.Records));
         Assert.Equal(
-            (report.CycleId, TenantId, "fake-source", "a", _profiles.Profile!.ProfileId, 3, 85, "greenhouse", ChannelOutcome.QueuedForReview, (HandOffReason?)null),
-            (record.CycleId, record.TenantId, record.Source, record.PostingExternalId, record.ProfileId, record.ProfileVersion, record.MatchScore, record.Channel, record.Outcome, record.HandOff));
+            (report.CycleId, TenantId, "fake-source", "a", _profiles.Profile!.ProfileId, 3, (int?)85, "greenhouse", ChannelOutcome.QueuedForReview, (HandOffReason?)null, (string?)null),
+            (record.CycleId, record.TenantId, record.Source, record.PostingExternalId, record.ProfileId, record.ProfileVersion, record.MatchScore, record.Channel, record.Outcome, record.HandOff, record.FailureCode));
         Assert.Equal(
             new AgentNotification(TenantId, report.CycleId, AgentNotificationKind.CycleCompleted, 1),
             Assert.Single(_notifications.Notifications));
@@ -164,6 +165,74 @@ public sealed class RunAgentCycleHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_ChannelFails_RecordsFailedAndContinues_F1_4_AC2()
+    {
+        _channel.FailsWith = p => p.ExternalId == "a" ? new ApplicationChannelException("page_unavailable") : null;
+        var source = new LoggingJobSource(_log, Posting("a", Day), Posting("b", Day.AddHours(-1)));
+
+        var result = await Handler(source).HandleAsync(new AgentCycleRequest(TenantId), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(
+            [("a", "greenhouse", ChannelOutcome.Failed, "page_unavailable"), ("b", "greenhouse", ChannelOutcome.QueuedForReview, null)],
+            _tracker.Records.Select(r => (r.PostingExternalId, r.Channel, r.Outcome, r.FailureCode)));
+        Assert.Equal(_tracker.Records, result.Value!.Applications);
+        AssertNotified(result.Value.CycleId, recorded: 2, needsYou: 1);
+    }
+
+    [Fact]
+    public async Task HandleAsync_ScoringFails_RecordsFailedAndContinues_F1_4_AC2()
+    {
+        _matchEngine.FailsWith = p => p.ExternalId == "a" ? new AIProviderException("model unavailable") : null;
+        var source = new LoggingJobSource(_log, Posting("a", Day), Posting("b", Day.AddHours(-1)));
+
+        var result = await Handler(source).HandleAsync(new AgentCycleRequest(TenantId), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(1, result.Value!.Scored);
+        Assert.Equal(
+            [("a", (int?)null, (string?)null, ChannelOutcome.Failed, RunAgentCycleHandler.ScoringFailureCode),
+             ("b", 85, "greenhouse", ChannelOutcome.QueuedForReview, null)],
+            _tracker.Records.Select(r => (r.PostingExternalId, r.MatchScore, r.Channel, r.Outcome, r.FailureCode)));
+        Assert.DoesNotContain("tailor:a", _log.Calls);
+        AssertNotified(result.Value.CycleId, recorded: 2, needsYou: 1);
+    }
+
+    [Fact]
+    public async Task HandleAsync_TailoringFails_RecordsFailedAndContinues_F1_4_AC2()
+    {
+        _content.FailsWith = p => p.ExternalId == "a" ? new AIProviderException("model unavailable") : null;
+        var source = new LoggingJobSource(_log, Posting("a", Day), Posting("b", Day.AddHours(-1)));
+
+        var result = await Handler(source).HandleAsync(new AgentCycleRequest(TenantId), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(
+            [("a", (int?)85, ChannelOutcome.Failed, RunAgentCycleHandler.TailoringFailureCode), ("b", 85, ChannelOutcome.QueuedForReview, null)],
+            _tracker.Records.Select(r => (r.PostingExternalId, r.MatchScore, r.Outcome, r.FailureCode)));
+        Assert.DoesNotContain("prepare:a", _log.Calls);
+        AssertNotified(result.Value!.CycleId, recorded: 2, needsYou: 1);
+    }
+
+    [Fact]
+    public async Task HandleAsync_CancelledInChannel_Propagates_F1_4_AC2()
+    {
+        using var cts = new CancellationTokenSource();
+        _channel.FailsWith = _ =>
+        {
+            cts.Cancel();
+            return new OperationCanceledException(cts.Token);
+        };
+        var source = new LoggingJobSource(_log, Posting("a", Day), Posting("b", Day.AddHours(-1)));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Handler(source).HandleAsync(new AgentCycleRequest(TenantId), cts.Token));
+
+        Assert.Empty(_tracker.Records);
+        Assert.DoesNotContain("score:b", _log.Calls);
+    }
+
+    [Fact]
     public async Task HandleAsync_NoProfile_EndsWithError_F1_4_AC2()
     {
         _profiles.Profile = null;
@@ -221,6 +290,12 @@ public sealed class RunAgentCycleHandlerTests
         Assert.Equal(_log.Calls.Count(c => !c.StartsWith("prefilter:", StringComparison.Ordinal)), _log.Tokens.Count);
         Assert.All(_log.Tokens, token => Assert.Equal(cts.Token, token));
     }
+
+    private void AssertNotified(Guid cycleId, int recorded, int needsYou) =>
+        Assert.Equal(
+            [new AgentNotification(TenantId, cycleId, AgentNotificationKind.CycleCompleted, recorded),
+             new AgentNotification(TenantId, cycleId, AgentNotificationKind.NeedsYou, needsYou)],
+            _notifications.Notifications);
 
     private RunAgentCycleHandler Handler(IJobSource source) => new(
         new AgentCycleRequestValidator(),

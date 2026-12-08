@@ -20,7 +20,9 @@ public interface IApplicationChannel
 
     /// <summary>
     /// Fills everything and stops before the final submit control. Never submits. A hard stop found on the way
-    /// (CAPTCHA, MFA, login wall, ...) is returned as <see cref="PreparedApplication.HandOff"/>.
+    /// (CAPTCHA, MFA, login wall, ...) is returned as <see cref="PreparedApplication.HandOff"/>. When the channel cannot do
+    /// its part (page did not load, browser crashed, mail relay down), it throws <see cref="ApplicationChannelException"/>;
+    /// the loop records that one application as <see cref="ChannelOutcome.Failed"/> and goes on with the next.
     /// </summary>
     Task<PreparedApplication> PrepareAsync(ApplicationDraft draft, CancellationToken cancellationToken);
 }
@@ -47,6 +49,30 @@ public enum ChannelOutcome
     QueuedForReview,
     HandedToHuman,
     Failed,
+}
+
+/// <summary>
+/// The channel could not prepare one application. The failure code is machine-readable snake_case (e.g.
+/// <c>page_unavailable</c>) and, like the message, never contains secrets, PII or page content: it is stored and logged.
+/// </summary>
+public sealed class ApplicationChannelException : Exception
+{
+    public const string DefaultFailureCode = "channel_unavailable";
+
+    public ApplicationChannelException()
+        : this(DefaultFailureCode)
+    {
+    }
+
+    public ApplicationChannelException(string failureCode)
+        : base($"The application channel failed: {failureCode}.") =>
+        FailureCode = string.IsNullOrWhiteSpace(failureCode) ? DefaultFailureCode : failureCode;
+
+    public ApplicationChannelException(string failureCode, Exception innerException)
+        : base($"The application channel failed: {failureCode}.", innerException) =>
+        FailureCode = string.IsNullOrWhiteSpace(failureCode) ? DefaultFailureCode : failureCode;
+
+    public string FailureCode { get; } = DefaultFailureCode;
 }
 
 /// <summary>Why an application was handed to the user (spec 3.12).</summary>

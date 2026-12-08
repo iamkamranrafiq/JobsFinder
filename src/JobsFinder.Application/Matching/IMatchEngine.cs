@@ -1,3 +1,4 @@
+using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Sourcing;
 
@@ -14,7 +15,9 @@ public interface IMatchEngine
 
     /// <summary>
     /// Fit-scores the posting (Sonnet-class, F1.4-BR2). A model-backed engine validates the answer with
-    /// <see cref="MatchResultSchema.Contract"/> before returning it.
+    /// <see cref="MatchResultSchema.Contract"/> before returning it, retrying at most twice (spec 3.10). When the model is
+    /// unavailable or still answers outside the schema, it throws <see cref="AIProviderException"/>; the loop records that
+    /// posting as failed (Needs you) and goes on with the next.
     /// </summary>
     Task<MatchResult> ScoreAsync(SourcedPosting posting, CandidateProfileSnapshot profile, CancellationToken cancellationToken);
 }

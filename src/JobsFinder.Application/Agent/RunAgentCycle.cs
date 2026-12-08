@@ -1,4 +1,5 @@
 using FluentValidation;
+using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
 using JobsFinder.Application.Common;
 using JobsFinder.Application.Cv;
@@ -36,7 +37,8 @@ public static class AgentErrors
 /// One cycle of the agent loop (spec 3.6), in deterministic code over the provider ports only (F1.4-AC2): collect,
 /// pre-filter, rank, score (within the scoring cap), drop below the fit threshold, tailor, gate, record, notify. The
 /// model is used for judgment behind <see cref="IMatchEngine"/> and <see cref="IContentGenerator"/>, never for control
-/// flow. Nothing is sent: the channel port has no sending operation yet (F0.3-BR1), and a hand-off stays a hand-off.
+/// flow. A declared failure of a port for one posting is recorded as that application's Failed outcome and the cycle
+/// goes on; cancellation and storage failures end it. Nothing is sent: the channel port has no sending operation yet (F0.3-BR1), and a hand-off stays a hand-off.
 /// </summary>
 public sealed partial class RunAgentCycleHandler(
     IValidator<AgentCycleRequest> validator,
@@ -51,6 +53,12 @@ public sealed partial class RunAgentCycleHandler(
     AgentLoopSettings settings,
     ILogger<RunAgentCycleHandler> logger)
 {
+    /// <summary>Recorded when the match engine could not score a posting (spec 3.10: the item becomes Needs you).</summary>
+    public const string ScoringFailureCode = "scoring_unavailable";
+
+    /// <summary>Recorded when the content generator could not tailor for a posting.</summary>
+    public const string TailoringFailureCode = "tailoring_unavailable";
+
     private readonly IReadOnlyList<IApplicationChannel> _channels = [.. channels];
 
     public async Task<Result<AgentCycleReport>> HandleAsync(AgentCycleRequest request, CancellationToken cancellationToken)
@@ -107,7 +115,19 @@ public sealed partial class RunAgentCycleHandler(
                 break;
             }
 
-            var match = await matchEngine.ScoreAsync(posting, profile, cancellationToken);
+            // A port that fails for one posting fails that application only (declared exceptions; cancellation and
+            // storage failures still end the cycle).
+            MatchResult match;
+            try
+            {
+                match = await matchEngine.ScoreAsync(posting, profile, cancellationToken);
+            }
+            catch (AIProviderException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await RecordAsync(Failed(cycleId, request.TenantId, posting, profile, null, null, ScoringFailureCode), cancellationToken);
+                continue;
+            }
+
             scored++;
 
             // Drop.
@@ -117,23 +137,34 @@ public sealed partial class RunAgentCycleHandler(
                 continue;
             }
 
-            // Tailor, gate, record.
-            var content = await contentGenerator.TailorAsync(posting, profile, match, cancellationToken);
-            var (channel, result) = await GateAsync(request.TenantId, posting, profile, content, cancellationToken);
+            // Tailor.
+            TailoredContent content;
+            try
+            {
+                content = await contentGenerator.TailorAsync(posting, profile, match, cancellationToken);
+            }
+            catch (AIProviderException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await RecordAsync(Failed(cycleId, request.TenantId, posting, profile, match.Score, null, TailoringFailureCode), cancellationToken);
+                continue;
+            }
 
-            var record = new ApplicationRecord(
-                cycleId,
-                request.TenantId,
-                source.Name,
-                posting.ExternalId,
-                profile.ProfileId,
-                profile.Version,
-                match.Score,
-                channel,
-                result.Outcome,
-                result.HandOff);
-            await tracker.RecordAsync(record, cancellationToken);
-            applications.Add(record);
+            // Gate, record.
+            var (channel, result) = await GateAsync(request.TenantId, posting, profile, content, cancellationToken);
+            await RecordAsync(
+                new ApplicationRecord(
+                    cycleId,
+                    request.TenantId,
+                    source.Name,
+                    posting.ExternalId,
+                    profile.ProfileId,
+                    profile.Version,
+                    match.Score,
+                    channel,
+                    result.Outcome,
+                    result.HandOff,
+                    result.FailureCode),
+                cancellationToken);
         }
 
         // Notify.
@@ -141,7 +172,8 @@ public sealed partial class RunAgentCycleHandler(
             new AgentNotification(request.TenantId, cycleId, AgentNotificationKind.CycleCompleted, applications.Count),
             cancellationToken);
 
-        var needsYou = applications.Count(a => a.Outcome == ChannelOutcome.HandedToHuman);
+        // Hand-offs and failures both wait for the user.
+        var needsYou = applications.Count(a => a.Outcome is ChannelOutcome.HandedToHuman or ChannelOutcome.Failed);
         if (needsYou > 0)
         {
             await notifications.PublishAsync(
@@ -153,7 +185,29 @@ public sealed partial class RunAgentCycleHandler(
 
         return new AgentCycleReport(
             cycleId, collected.Postings.Count, rejectedByRules, scored, notScored, belowThreshold, applications);
+
+        async Task RecordAsync(ApplicationRecord record, CancellationToken ct)
+        {
+            if (record.Outcome == ChannelOutcome.Failed)
+            {
+                LogApplicationFailed(logger, cycleId, record.PostingExternalId, record.FailureCode);
+            }
+
+            await tracker.RecordAsync(record, ct);
+            applications.Add(record);
+        }
     }
+
+    private ApplicationRecord Failed(
+        Guid cycleId,
+        Guid tenantId,
+        SourcedPosting posting,
+        CandidateProfileSnapshot profile,
+        int? score,
+        string? channel,
+        string failureCode) =>
+        new(cycleId, tenantId, source.Name, posting.ExternalId, profile.ProfileId, profile.Version, score, channel,
+            ChannelOutcome.Failed, null, failureCode);
 
     /// <summary>
     /// DryRun and Review-first: prepare through the first channel that can handle the posting and stop before submit.
@@ -178,7 +232,16 @@ public sealed partial class RunAgentCycleHandler(
             return (channel.Name, new ChannelResult(ChannelOutcome.HandedToHuman, HandOffReason.UnknownField));
         }
 
-        var prepared = await channel.PrepareAsync(new ApplicationDraft(tenantId, posting, profile, content), cancellationToken);
+        PreparedApplication prepared;
+        try
+        {
+            prepared = await channel.PrepareAsync(new ApplicationDraft(tenantId, posting, profile, content), cancellationToken);
+        }
+        catch (ApplicationChannelException e) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (channel.Name, new ChannelResult(ChannelOutcome.Failed, FailureCode: e.FailureCode));
+        }
+
         return prepared.HandOff is { } reason
             ? (channel.Name, new ChannelResult(ChannelOutcome.HandedToHuman, reason))
             : (channel.Name, new ChannelResult(ChannelOutcome.QueuedForReview));
@@ -188,6 +251,9 @@ public sealed partial class RunAgentCycleHandler(
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Agent cycle {CycleId} ended: {Collected} collected, {Scored} scored, {Recorded} recorded, {NeedsYou} need the user")]
     private static partial void LogCycle(ILogger logger, Guid cycleId, int collected, int scored, int recorded, int needsYou);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Agent cycle {CycleId}: posting {PostingId} failed ({FailureCode})")]
+    private static partial void LogApplicationFailed(ILogger logger, Guid cycleId, string postingId, string? failureCode);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent cycle {CycleId} stopped: source {Source} unavailable ({Reason})")]
     private static partial void LogSourceUnavailable(ILogger logger, Guid cycleId, string source, FetchFailureReason reason);
