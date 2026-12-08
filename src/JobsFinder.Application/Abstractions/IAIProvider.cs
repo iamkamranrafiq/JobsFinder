@@ -18,7 +18,13 @@ public interface IAIProvider
 /// <param name="UserContent">The input to work on (e.g. CV text).</param>
 /// <param name="JsonSchema">JSON schema (draft 2020-12 subset) the answer must match; root is an object.</param>
 /// <param name="SchemaName">Short identifier for the schema, letters, digits and underscores only.</param>
-public sealed record AIJsonRequest(string SystemPrompt, string UserContent, string JsonSchema, string SchemaName);
+/// <param name="Tier">The class of model the task needs (D1, see <see cref="AIModelRouting"/>).</param>
+public sealed record AIJsonRequest(
+    string SystemPrompt,
+    string UserContent,
+    string JsonSchema,
+    string SchemaName,
+    AIModelTier Tier = AIModelTier.Standard);
 
 /// <summary>The AI provider is unavailable or refused the request (transport failure, auth, rate limit).</summary>
 public sealed class AIProviderException : Exception
