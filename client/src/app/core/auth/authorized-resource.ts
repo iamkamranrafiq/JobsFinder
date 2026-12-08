@@ -1,6 +1,18 @@
-import { HttpClient } from '@angular/common/http';
-import { DestroyRef, Directive, ElementRef, Renderer2, effect, inject, input } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import {
+  DestroyRef,
+  Directive,
+  ElementRef,
+  Renderer2,
+  effect,
+  inject,
+  input,
+  output,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
+
+import { toErrorMessage } from '../http/problem-details';
 
 /**
  * Protected API files cannot be loaded by a plain `<img src>` or `<a href>`: the browser does not send the
@@ -46,17 +58,28 @@ export class AuthorizedSrc {
   }
 }
 
+export const DOWNLOAD_FAILED_MESSAGE = 'The file could not be downloaded.';
+
 /**
- * `<a [href]="'/api/...'" download appAuthorizedDownload>`: keeps the API URL in `href` (copyable, and what
- * tests read) but downloads it with the token when clicked.
+ * `<a [href]="'/api/...'" download appAuthorizedDownload (downloadFailed)="...">`: keeps the API URL in `href`
+ * (copyable, and what tests read) but downloads it with the token when clicked. A failed download is reported
+ * through `downloadFailed` with the API's message, so the page can show it as an inline alert.
  */
 @Directive({
   selector: 'a[appAuthorizedDownload]',
   host: { '(click)': 'onClick($event)' },
 })
 export class AuthorizedDownload {
+  readonly downloadFailed = output<string>();
+
   private readonly http = inject(HttpClient);
   private readonly anchor = inject<ElementRef<HTMLAnchorElement>>(ElementRef);
+  private readonly destroyRef = inject(DestroyRef);
+  private destroyed = false;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => (this.destroyed = true));
+  }
 
   protected onClick(event: MouseEvent): void {
     const href = this.anchor.nativeElement.getAttribute('href');
@@ -64,15 +87,44 @@ export class AuthorizedDownload {
       return;
     }
     event.preventDefault();
-    this.http.get(href, { responseType: 'blob', observe: 'response' }).subscribe((response) => {
-      const objectUrl = URL.createObjectURL(response.body!);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = fileName(response.headers.get('Content-Disposition')) ?? 'download';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    });
+    this.http
+      .get(href, { responseType: 'blob', observe: 'response' })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          if (!response.body) {
+            this.downloadFailed.emit(DOWNLOAD_FAILED_MESSAGE);
+            return;
+          }
+          save(response.body, fileName(response.headers.get('Content-Disposition')) ?? 'download');
+        },
+        // Reading the Blob body is async; the link may be gone by then.
+        error: (error: unknown) =>
+          void blobErrorMessage(error).then((m) => this.destroyed || this.downloadFailed.emit(m)),
+      });
   }
+}
+
+/** With `responseType: 'blob'` the problem-details body arrives as a Blob, so it is read before taking its title. */
+async function blobErrorMessage(error: unknown): Promise<string> {
+  if (error instanceof HttpErrorResponse && error.error instanceof Blob) {
+    try {
+      const problem = JSON.parse(await error.error.text()) as unknown;
+      return toErrorMessage(new HttpErrorResponse({ status: error.status, error: problem }));
+    } catch {
+      return toErrorMessage(new HttpErrorResponse({ status: error.status, error: null }));
+    }
+  }
+  return toErrorMessage(error);
+}
+
+function save(blob: Blob, name: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
 }
 
 function fileName(contentDisposition: string | null): string | null {

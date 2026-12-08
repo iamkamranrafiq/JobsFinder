@@ -19,7 +19,7 @@
   <ItemGroup>
     <!-- F1.1-BR1: offline breached-password list (SecLists, MIT; attribution in breached-passwords.LICENSE.txt). -->
     <EmbeddedResource Include="Identity\breached-passwords.txt" LogicalName="JobsFinder.Infrastructure.Identity.breached-passwords.txt" />
-    <None Include="Identity\breached-passwords.LICENSE.txt" />
+    <None Include="Identity\breached-passwords.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -65,9 +65,21 @@
           <p class="muted">
             Parsed from {{ cv.document.fileName }} (version {{ cv.profile.version }}).
             @if (store.downloadUrl(); as url) {
-              <a [href]="url" download appAuthorizedDownload>Download original</a>
+              <a
+                [href]="url"
+                download
+                appAuthorizedDownload
+                (click)="downloadError.set(null)"
+                (downloadFailed)="downloadError.set($event)"
+                >Download original</a
+              >
             }
           </p>
+          @if (downloadError(); as message) {
+            <p role="alert" class="inline-alert inline-alert--error" data-testid="cv-download-error">
+              {{ message }}
+            </p>
+          }
           @if (store.saved()) {
             <p role="status" class="inline-alert inline-alert--success" data-testid="profile-saved">
               Saved as version {{ cv.profile.version }}. This is now your active profile.

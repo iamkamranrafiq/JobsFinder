@@ -32,6 +32,7 @@ public static class IdentityDependencyInjection
                 // The user name is the email, which the validator already checks.
                 o.User.AllowedUserNameCharacters = string.Empty;
             })
+            .AddPasswordValidator<BreachedPasswordValidator>()
             .AddEntityFrameworkStores<AppDbContext>();
 
         services.AddScoped<IIdentityService, IdentityService>();

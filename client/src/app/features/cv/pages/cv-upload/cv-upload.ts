@@ -18,6 +18,8 @@ import { CvStore } from '../../state/cv.store';
 export class CvUpload {
   protected readonly store = inject(CvStore);
   protected readonly selected = signal<File | null>(null);
+  /** A failed "Download original" (the API's message); view-only state, so it stays out of the store. */
+  protected readonly downloadError = signal<string | null>(null);
 
   protected onFileChange(input: HTMLInputElement): void {
     this.selected.set(input.files?.item(0) ?? null);
