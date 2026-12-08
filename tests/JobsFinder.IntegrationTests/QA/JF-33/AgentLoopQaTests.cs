@@ -26,33 +26,33 @@ public sealed class AgentLoopQaTests
 
     private sealed class World
     {
-        public Guid Tenant = Guid.NewGuid();
-        public CandidateProfileSnapshot? Profile = new(Guid.NewGuid(), 3, CandidateProfileDataDto.Empty);
-        public List<SourcedPosting> Postings = [];
-        public Func<SourcedPosting, int> ScoreOf = _ => 90;
-        public Func<SourcedPosting, bool> PreFilterPass = _ => true;
-        public Func<SourcedPosting, Exception?> ScoreThrows = _ => null;
-        public Func<SourcedPosting, Exception?> TailorThrows = _ => null;
-        public Func<SourcedPosting, Exception?> PrepareThrows = _ => null;
-        public Func<SourcedPosting, HandOffReason?> PrepareHandOff = _ => null;
-        public Func<bool> ScoringAllowed = () => true;
-        public int ScoringCap = int.MaxValue;
-        public Exception? SourceThrows;
-        public Exception? TrackerThrows;
-        public IReadOnlyList<ScreeningAnswer> Answers = [];
-        public bool ChannelHandles = true;
-        public bool SecondChannel;
+        public Guid Tenant { get; set; } = Guid.NewGuid();
+        public CandidateProfileSnapshot? Profile { get; set; } = new(Guid.NewGuid(), 3, CandidateProfileDataDto.Empty);
+        public List<SourcedPosting> Postings { get; set; } = [];
+        public Func<SourcedPosting, int> ScoreOf { get; set; } = _ => 90;
+        public Func<SourcedPosting, bool> PreFilterPass { get; set; } = _ => true;
+        public Func<SourcedPosting, Exception?> ScoreThrows { get; set; } = _ => null;
+        public Func<SourcedPosting, Exception?> TailorThrows { get; set; } = _ => null;
+        public Func<SourcedPosting, Exception?> PrepareThrows { get; set; } = _ => null;
+        public Func<SourcedPosting, HandOffReason?> PrepareHandOff { get; set; } = _ => null;
+        public Func<bool> ScoringAllowed { get; set; } = () => true;
+        public int ScoringCap { get; set; } = int.MaxValue;
+        public Exception? SourceThrows { get; set; }
+        public Exception? TrackerThrows { get; set; }
+        public IReadOnlyList<ScreeningAnswer> Answers { get; set; } = [];
+        public bool ChannelHandles { get; set; } = true;
+        public bool SecondChannel { get; set; }
 
-        public List<string> ScoredOrder = [];
-        public List<ApplicationRecord> Recorded = [];
-        public List<AgentNotification> Notes = [];
-        public List<Guid> TenantsSeen = [];
-        public List<ApplicationDraft> Drafts = [];
-        public int FetchCalls;
-        public int PrepareCalls;
-        public int ProfileCalls;
-        public int Consumed;
-        public List<string> ChannelsUsed = [];
+        public List<string> ScoredOrder { get; set; } = [];
+        public List<ApplicationRecord> Recorded { get; set; } = [];
+        public List<AgentNotification> Notes { get; set; } = [];
+        public List<Guid> TenantsSeen { get; set; } = [];
+        public List<ApplicationDraft> Drafts { get; set; } = [];
+        public int FetchCalls { get; set; }
+        public int PrepareCalls { get; set; }
+        public int ProfileCalls { get; set; }
+        public int Consumed { get; set; }
+        public List<string> ChannelsUsed { get; set; } = [];
 
         public RunAgentCycleHandler Build(int threshold = 70)
         {
