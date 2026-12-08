@@ -149,17 +149,7 @@ internal sealed class ApplyHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _factory.DisposeAsync();
-        Spy.AssertNothingWasSentOnceOpen();
-
-        // F0.3-AC4: whatever the outcome, the applier never clicked a submit control or pressed Enter in the form.
-        Assert.Empty(Spy.Watch.SubmitEvents);
-        await Site.DisposeAsync();
-
-        // A worker may open a WebSocket while the page loads, when there is nothing to send yet; the gate cuts it.
-        Assert.DoesNotContain(Site.Hits, h => h.Method is not ("GET" or "HEAD" or "WEBSOCKET"));
-        Assert.DoesNotContain(Site.Hits, h => h.Path.StartsWith("/submit", StringComparison.Ordinal));
-        Assert.DoesNotContain(Site.Hits, h => h.Path.StartsWith("/leak", StringComparison.Ordinal));
-        Assert.DoesNotContain(Site.WebSocketMessages, m => m.StartsWith("leak", StringComparison.Ordinal));
+        await NoSubmitChecks.AssertAndDisposeAsync(Spy, Site);
     }
 }
 

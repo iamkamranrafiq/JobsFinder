@@ -1,9 +1,7 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using JobsFinder.Application.Common;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Sourcing;
@@ -11,7 +9,6 @@ using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Sourcing;
 using JobsFinder.IntegrationTests.Applying;
-using JobsFinder.IntegrationTests.Cv;
 using JobsFinder.Worker;
 
 namespace JobsFinder.IntegrationTests.Cycles;
@@ -41,7 +38,7 @@ public sealed class PhaseZeroRehearsalTests(ApiFactory factory)
         var parsed = ApplyHost.Profile with { Contact = ApplyHost.Profile.Contact with { Phone = null } };
         factory.AI.Reset();
         factory.AI.Enqueue(JsonSerializer.Serialize(parsed, CandidateProfileSchema.SerializerOptions));
-        var cv = await UploadAsync(client);
+        var cv = await CycleSupport.UploadAsync(client);
         Assert.Null(cv.Profile.Data.Contact.Phone);
 
         // 2. Review: the owner corrects the profile; the cycle must use this version.
@@ -61,7 +58,7 @@ public sealed class PhaseZeroRehearsalTests(ApiFactory factory)
         [
             new SourcedPosting(unique, "Acme", $"Engineer {unique}", "Leeds, UK", false, $"Description {unique}", FixtureSite.Host + jobPath, null),
         ]);
-        var posting = await FetchAsync(client, $"Engineer {unique}");
+        var posting = await CycleSupport.FetchAsync(client, $"Engineer {unique}");
         Assert.Equal(ApplyPath.AtsUrl, posting.ApplyPath);
 
         // 4. Run, and poll as the page does.
@@ -95,45 +92,5 @@ public sealed class PhaseZeroRehearsalTests(ApiFactory factory)
 
         var stored = await host.StoredAsync(cycle.ApplyRunId!.Value);
         Assert.Equal((ApplyRunStatus.Prepared, posting.Id), (stored!.Status, stored.JobPostingId));
-    }
-
-    private static async Task<CvDto> UploadAsync(HttpClient client)
-    {
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(CvFixtures.TextPdf());
-        file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
-        form.Add(file, "file", $"cv-{Guid.NewGuid():N}.pdf");
-
-        using var response = await client.PostAsync("/api/cv", form);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<CvDto>(CycleSupport.Json))!;
-    }
-
-    /// <summary>Starts a fetch, waits until it has finished, and finds the posting in the list the page shows.</summary>
-    private static async Task<JobPostingDto> FetchAsync(HttpClient client, string title)
-    {
-        Guid fetchId;
-        using (var started = await client.PostAsJsonAsync("/api/sourcing/fetches", new { }))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
-            fetchId = (await started.Content.ReadFromJsonAsync<SourceStatusDto>(CycleSupport.Json))!.CurrentFetchId!.Value;
-        }
-
-        var watch = Stopwatch.StartNew();
-        SourceStatusDto status;
-        do
-        {
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(60), "The fetch did not finish within 60 s.");
-            await Task.Delay(100);
-            status = (await client.GetFromJsonAsync<SourceStatusDto>("/api/sourcing/status", CycleSupport.Json))!;
-        }
-        while (status.CurrentFetchId is not null);
-
-        Assert.Equal(fetchId, status.LastRun!.Id);
-        Assert.Equal(FetchRunStatus.Succeeded, status.LastRun.Status);
-
-        var page = await client.GetFromJsonAsync<PagedResult<JobPostingDto>>(
-            $"/api/sourcing/postings?page=1&pageSize={SearchPostingsValidator.MaxPageSize}", CycleSupport.Json);
-        return Assert.Single(page!.Items, p => p.Title == title);
     }
 }
