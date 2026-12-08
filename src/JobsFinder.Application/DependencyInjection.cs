@@ -1,4 +1,5 @@
 using FluentValidation;
+using JobsFinder.Application.Agent;
 using JobsFinder.Application.Applying;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
@@ -48,6 +49,20 @@ public static class DependencyInjection
         services.AddSingleton(new ApplySettings());
         services.AddScoped<PrepareApplicationHandler>();
         services.AddScoped<RunCycleHandler>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// The agent loop (F1.4-AC2). Separate from <see cref="AddApplication"/> because it needs an adapter for every
+    /// provider port (<c>ICvProfileService</c>, <c>IMatchEngine</c>, <c>IContentGenerator</c>, <c>IApplicationChannel</c>,
+    /// <c>IEntitlementService</c>, <c>IApplicationTracker</c>, <c>INotificationService</c>, <c>IJobSource</c>). Which
+    /// adapters run is decided by the host's DI registrations and configuration only (F1.4-BR3); no host has them yet.
+    /// </summary>
+    public static IServiceCollection AddAgentLoop(this IServiceCollection services)
+    {
+        services.AddSingleton(new AgentLoopSettings());
+        services.AddScoped<RunAgentCycleHandler>();
 
         return services;
     }
