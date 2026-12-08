@@ -3,13 +3,31 @@ using JobsFinder.Api.Endpoints;
 using JobsFinder.Api.ErrorHandling;
 using JobsFinder.Application;
 using JobsFinder.Infrastructure;
+using JobsFinder.Infrastructure.Identity;
 using JobsFinder.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddApplication();
+builder.Services.AddAccountHandlers();
 builder.Services.AddInfrastructure(builder.Configuration);
+
+// F1.1: bearer access tokens. Every endpoint requires sign-in unless it opts out with AllowAnonymous (F1.1-BR5).
+// `dotnet ef` builds this host too; it never issues tokens, so a random key is fine there.
+var jwt = builder.Services.AddIdentityAuth(builder.Configuration, builder.Environment.IsDevelopment() || EF.IsDesignTime);
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o =>
+    {
+        o.MapInboundClaims = false;
+        o.TokenValidationParameters = jwt.CreateValidationParameters();
+        o.Events = AuthProblemDetails.CreateEvents();
+    });
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddOpenApi();
@@ -24,17 +42,20 @@ var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
 
     // Dev convenience only; production applies migrations from the pipeline.
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
 }
 
-app.MapGet("/health", () => Results.Ok());
+app.MapGet("/health", () => Results.Ok()).AllowAnonymous();
+app.MapAuthEndpoints();
 app.MapJobEndpoints();
 app.MapCvEndpoints();
 app.MapSourcingEndpoints();

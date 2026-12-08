@@ -1,0 +1,43 @@
+using JobsFinder.Application.Auth;
+using JobsFinder.Infrastructure.Persistence;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace JobsFinder.Infrastructure.Identity;
+
+public static class IdentityDependencyInjection
+{
+    /// <summary>
+    /// Accounts, password policy and access tokens (F1.1). Only the API host calls this, so a worker host needs
+    /// no signing key. Returns the token settings for the API's bearer validation.
+    /// </summary>
+    public static JwtSettings AddIdentityAuth(this IServiceCollection services, IConfiguration configuration, bool isDevelopment)
+    {
+        var options = configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+        var settings = JwtSettings.From(options, isDevelopment);
+        services.AddSingleton(settings);
+        services.AddHostedService<JwtKeyStartupLog>();
+
+        services
+            .AddIdentityCore<AppUser>(o =>
+            {
+                // F1.1-BR1: length and the breached list only; no composition rules.
+                o.Password.RequiredLength = AuthLimits.PasswordMinLength;
+                o.Password.RequireDigit = false;
+                o.Password.RequireLowercase = false;
+                o.Password.RequireUppercase = false;
+                o.Password.RequireNonAlphanumeric = false;
+                o.Password.RequiredUniqueChars = 1;
+                o.User.RequireUniqueEmail = true;
+                // The user name is the email, which the validator already checks.
+                o.User.AllowedUserNameCharacters = string.Empty;
+            })
+            .AddEntityFrameworkStores<AppDbContext>();
+
+        services.AddScoped<IIdentityService, IdentityService>();
+        services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
+        services.AddSingleton<IBreachedPasswordList, EmbeddedBreachedPasswordList>();
+
+        return settings;
+    }
+}

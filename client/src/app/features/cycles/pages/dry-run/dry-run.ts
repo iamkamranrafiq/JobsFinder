@@ -14,6 +14,7 @@ import { MatListModule } from '@angular/material/list';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { RouterLink } from '@angular/router';
 
+import { AuthorizedSrc } from '../../../../core/auth/authorized-resource';
 import { SourcedPostings } from '../../../sourcing/components/sourced-postings/sourced-postings';
 import { FIELD_REASON_TEXTS, STAGE_LABELS, STATUS_LABELS } from '../../data/cycle.model';
 import { CycleStore } from '../../state/cycle.store';
@@ -30,6 +31,7 @@ import { CycleStore } from '../../state/cycle.store';
     MatListModule,
     MatProgressBarModule,
     SourcedPostings,
+    AuthorizedSrc,
   ],
   templateUrl: './dry-run.html',
   styleUrl: './dry-run.scss',

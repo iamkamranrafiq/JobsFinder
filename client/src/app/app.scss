@@ -18,8 +18,23 @@ nav {
   gap: 4px;
 }
 
+// F1.1: who is signed in, and sign out; pushed to the end of the toolbar.
+.account {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.account-email {
+  font: var(--mat-sys-body-medium);
+  overflow-wrap: anywhere;
+}
+
 // D4-AC3: the active route is highlighted (and announced via aria-current).
-nav a.active {
+nav a.active,
+.account a.active {
   background: var(--mat-sys-secondary-container);
   color: var(--mat-sys-on-secondary-container);
 }

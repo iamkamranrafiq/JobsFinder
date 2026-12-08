@@ -1,0 +1,20 @@
+<div class="auth-page">
+  <h1>Sign in</h1>
+  <mat-card appearance="outlined">
+    <mat-card-content>
+      <app-credentials-form
+        mode="login"
+        submitLabel="Sign in"
+        [pending]="store.pending()"
+        [error]="store.error()"
+        (submitted)="onSubmit($event)"
+      />
+    </mat-card-content>
+  </mat-card>
+  <p class="muted">
+    New to JobsFinder?
+    <a routerLink="/register" [queryParams]="returnUrl() ? { returnUrl: returnUrl() } : {}"
+      >Create an account</a
+    >
+  </p>
+</div>

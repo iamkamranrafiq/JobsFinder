@@ -1,6 +1,7 @@
 using FluentValidation;
 using JobsFinder.Application.Agent;
 using JobsFinder.Application.Applying;
+using JobsFinder.Application.Auth;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
@@ -36,6 +37,19 @@ public static class DependencyInjection
         services.AddScoped<StartCycleHandler>();
         services.AddScoped<GetCycleHandler>();
         services.AddScoped<GetCycleScreenshotHandler>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Register, sign in and sign out (F1.1). Separate from <see cref="AddApplication"/> because they need an
+    /// <see cref="IIdentityService"/> and an <see cref="IAccessTokenIssuer"/>, which only the API host registers.
+    /// </summary>
+    public static IServiceCollection AddAccountHandlers(this IServiceCollection services)
+    {
+        services.AddScoped<RegisterUserHandler>();
+        services.AddScoped<LoginUserHandler>();
+        services.AddScoped<LogoutUserHandler>();
 
         return services;
     }

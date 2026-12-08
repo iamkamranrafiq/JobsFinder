@@ -65,7 +65,7 @@
           <p class="muted">
             Parsed from {{ cv.document.fileName }} (version {{ cv.profile.version }}).
             @if (store.downloadUrl(); as url) {
-              <a [href]="url" download>Download original</a>
+              <a [href]="url" download appAuthorizedDownload>Download original</a>
             }
           </p>
           @if (store.saved()) {

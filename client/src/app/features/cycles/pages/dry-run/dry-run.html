@@ -170,7 +170,7 @@
               [attr.aria-label]="'Screenshot of step ' + screenshot.step"
             >
               <img
-                [src]="screenshot.url"
+                [appAuthorizedSrc]="screenshot.url"
                 [alt]="'Filled form, step ' + screenshot.step"
                 data-testid="cycle-screenshot"
               />

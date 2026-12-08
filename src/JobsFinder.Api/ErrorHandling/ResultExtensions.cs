@@ -23,6 +23,7 @@ internal static class ResultExtensions
             ErrorType.Conflict => Problem(StatusCodes.Status409Conflict, error),
             ErrorType.Unprocessable => Problem(StatusCodes.Status422UnprocessableEntity, error),
             ErrorType.Unavailable => Problem(StatusCodes.Status503ServiceUnavailable, error),
+            ErrorType.Unauthorized => Problem(StatusCodes.Status401Unauthorized, error),
             _ => throw new InvalidOperationException($"Unhandled error type {error.Type}."),
         };
     }

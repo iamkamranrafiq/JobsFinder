@@ -1,12 +1,25 @@
 <mat-toolbar class="topbar">
   <a class="brand" routerLink="/">JobsFinder</a>
-  <nav aria-label="Main">
-    <a mat-button routerLink="/cv" routerLinkActive="active" ariaCurrentWhenActive="page">CV</a>
-    <a mat-button routerLink="/jobs" routerLinkActive="active" ariaCurrentWhenActive="page">Jobs</a>
-    <a mat-button routerLink="/dry-run" routerLinkActive="active" ariaCurrentWhenActive="page"
-      >DryRun</a
-    >
-  </nav>
+  @if (auth.user(); as user) {
+    <nav aria-label="Main">
+      <a mat-button routerLink="/cv" routerLinkActive="active" ariaCurrentWhenActive="page">CV</a>
+      <a mat-button routerLink="/jobs" routerLinkActive="active" ariaCurrentWhenActive="page">Jobs</a>
+      <a mat-button routerLink="/dry-run" routerLinkActive="active" ariaCurrentWhenActive="page"
+        >DryRun</a
+      >
+    </nav>
+    <div class="account">
+      <span class="account-email muted" data-testid="signed-in-email">{{ user.email }}</span>
+      <button mat-button type="button" (click)="auth.logout()">Sign out</button>
+    </div>
+  } @else {
+    <div class="account">
+      <a mat-button routerLink="/login" routerLinkActive="active" ariaCurrentWhenActive="page">Sign in</a>
+      <a mat-button routerLink="/register" routerLinkActive="active" ariaCurrentWhenActive="page"
+        >Create account</a
+      >
+    </div>
+  }
 </mat-toolbar>
 <main class="container">
   <router-outlet />
