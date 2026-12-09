@@ -23,6 +23,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__JobsFinder: Host=db;Port=5432;Database=jobsfinder;Username=jobsfinder;Password=jobsfinder_dev
+      # D16 / F1.1-BR2: 15 min. Only CI's QA e2e job raises it (JF-22), because its seeded QA user cannot refresh.
+      Auth__Jwt__AccessTokenMinutes: ${JF_ACCESS_TOKEN_MINUTES:-15}
     ports:
       - "127.0.0.1:5080:8080"
     depends_on:

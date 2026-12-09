@@ -42,14 +42,18 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// Register, sign in and sign out (F1.1). Separate from <see cref="AddApplication"/> because they need an
-    /// <see cref="IIdentityService"/> and an <see cref="IAccessTokenIssuer"/>, which only the API host registers.
+    /// Register, sign in, refresh and sign out (F1.1). Separate from <see cref="AddApplication"/> because they need an
+    /// <see cref="IIdentityService"/>, an <see cref="IAccessTokenIssuer"/>, an <see cref="IAuthSessionRepository"/>
+    /// and <see cref="AuthSessionSettings"/>, which only the API host registers.
     /// </summary>
     public static IServiceCollection AddAccountHandlers(this IServiceCollection services)
     {
+        services.AddScoped<AuthSessionIssuer>();
         services.AddScoped<RegisterUserHandler>();
         services.AddScoped<LoginUserHandler>();
+        services.AddScoped<RefreshSessionHandler>();
         services.AddScoped<LogoutUserHandler>();
+        services.AddScoped<IsSessionActiveHandler>();
 
         return services;
     }

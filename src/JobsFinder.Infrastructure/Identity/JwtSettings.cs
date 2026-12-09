@@ -8,12 +8,19 @@ namespace JobsFinder.Infrastructure.Identity;
 /// <summary>The resolved token settings shared by the issuer and the API's bearer validation.</summary>
 public sealed class JwtSettings
 {
-    private JwtSettings(string issuer, string audience, SymmetricSecurityKey key, TimeSpan accessTokenLifetime, bool isEphemeralKey)
+    private JwtSettings(
+        string issuer,
+        string audience,
+        SymmetricSecurityKey key,
+        TimeSpan accessTokenLifetime,
+        TimeSpan refreshTokenLifetime,
+        bool isEphemeralKey)
     {
         Issuer = issuer;
         Audience = audience;
         Key = key;
         AccessTokenLifetime = accessTokenLifetime;
+        RefreshTokenLifetime = refreshTokenLifetime;
         IsEphemeralKey = isEphemeralKey;
     }
 
@@ -21,6 +28,7 @@ public sealed class JwtSettings
     public string Audience { get; }
     public SymmetricSecurityKey Key { get; }
     public TimeSpan AccessTokenLifetime { get; }
+    public TimeSpan RefreshTokenLifetime { get; }
 
     /// <summary>True when Development had no key configured and a random one was made for this process.</summary>
     public bool IsEphemeralKey { get; }
@@ -52,11 +60,17 @@ public sealed class JwtSettings
             throw new InvalidOperationException($"{JwtOptions.SectionName}:AccessTokenMinutes must be positive.");
         }
 
+        if (options.RefreshTokenDays <= 0)
+        {
+            throw new InvalidOperationException($"{JwtOptions.SectionName}:RefreshTokenDays must be positive.");
+        }
+
         return new JwtSettings(
             options.Issuer,
             options.Audience,
             new SymmetricSecurityKey(keyBytes),
             TimeSpan.FromMinutes(options.AccessTokenMinutes),
+            TimeSpan.FromDays(options.RefreshTokenDays),
             ephemeral);
     }
 

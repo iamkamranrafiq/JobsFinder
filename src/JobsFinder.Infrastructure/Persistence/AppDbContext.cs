@@ -1,5 +1,6 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Domain.Applying;
+using JobsFinder.Domain.Auth;
 using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
@@ -32,6 +33,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Cycle> Cycles => Set<Cycle>();
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
+
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
+
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

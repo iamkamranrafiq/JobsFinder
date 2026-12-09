@@ -8,4 +8,10 @@ public static class AuthClaims
 
     /// <summary>The caller's tenant (F1.1-BR6). F1.2's <c>ITenantContext</c> reads it.</summary>
     public const string TenantId = "tenant_id";
+
+    /// <summary>
+    /// The signed-in session (refresh-token family) the token belongs to. A token whose session is revoked is
+    /// refused (F1.1-AC5, sign-out).
+    /// </summary>
+    public const string SessionId = "sid";
 }

@@ -12,18 +12,23 @@ public class AuthHandlerTests
 
     private readonly FakeIdentityService _identity = new();
     private readonly FakeBreachedPasswordList _breached = new();
-    private readonly FakeTokenIssuer _tokens = new();
+    private readonly FakeTokenIssuer _tokens = new(new FixedTimeProvider(Now));
+    private readonly FakeAuthSessionRepository _sessions = new();
+    private readonly FakeUnitOfWork _unitOfWork = new();
+
+    private AuthSessionIssuer Issuer() =>
+        new(_sessions, _tokens, _unitOfWork, new AuthSessionSettings(), new FixedTimeProvider(Now));
 
     private RegisterUserHandler CreateRegister() => new(
         _identity,
         _breached,
-        _tokens,
+        Issuer(),
         new RegisterUserValidator(),
         new FixedTimeProvider(Now),
         NullLogger<RegisterUserHandler>.Instance);
 
     private LoginUserHandler CreateLogin() =>
-        new(_identity, _tokens, new LoginUserValidator(), NullLogger<LoginUserHandler>.Instance);
+        new(_identity, Issuer(), new LoginUserValidator(), NullLogger<LoginUserHandler>.Instance);
 
     [Fact]
     public async Task Register_ValidDetails_CreatesTenantAndUserAndSignsIn_F1_1_AC1()
@@ -35,9 +40,16 @@ public class AuthHandlerTests
         Assert.Equal("ada@example.com", created.Email);
         Assert.Equal(Now, created.Tenant.CreatedAt);
         Assert.NotEqual(Guid.Empty, created.Tenant.Id);
-        Assert.Equal(created.Tenant.Id, result.Value!.User.TenantId);
-        Assert.Equal("token-for-" + result.Value.User.Id, result.Value.AccessToken);
-        Assert.Equal(FakeTokenIssuer.ExpiresAt, result.Value.ExpiresAt);
+        var body = result.Value!.Body;
+        Assert.Equal(created.Tenant.Id, body.User.TenantId);
+        Assert.Equal($"token-for-{body.User.Id}-1", body.AccessToken);
+        Assert.Equal(Now.AddMinutes(15), body.ExpiresAt);
+
+        // Signed in: a session with its first refresh token (F1.1-AC4 needs one to refresh).
+        var session = Assert.Single(_sessions.Sessions);
+        Assert.Equal(body.User.Id, session.UserId);
+        Assert.Equal([session.Id], _tokens.SessionIds);
+        Assert.Single(_sessions.Tokens, t => t.SessionId == session.Id);
     }
 
     [Fact]
@@ -119,8 +131,9 @@ public class AuthHandlerTests
 
         var result = await CreateLogin().HandleAsync(new LoginUserCommand("ada@example.com", "correct horse battery"), CancellationToken.None);
 
-        Assert.Equal(user, result.Value!.User);
-        Assert.Equal("token-for-" + user.Id, result.Value.AccessToken);
+        Assert.Equal(user, result.Value!.Body.User);
+        Assert.Equal($"token-for-{user.Id}-1", result.Value.Body.AccessToken);
+        Assert.Single(_sessions.Sessions);
     }
 
     [Fact]
@@ -131,6 +144,7 @@ public class AuthHandlerTests
         Assert.Equal(ErrorType.Unauthorized, result.Error!.Type);
         Assert.Equal("auth_invalid_credentials", result.Error.Code);
         Assert.Equal(0, _tokens.IssuedCount);
+        Assert.Empty(_sessions.Sessions);
     }
 
     [Fact]
@@ -171,18 +185,5 @@ public class AuthHandlerTests
 
         public Task<bool> ContainsAsync(string password, CancellationToken cancellationToken) =>
             Task.FromResult(Passwords.Contains(password));
-    }
-
-    private sealed class FakeTokenIssuer : IAccessTokenIssuer
-    {
-        public static readonly DateTimeOffset ExpiresAt = Now.AddMinutes(15);
-
-        public int IssuedCount { get; private set; }
-
-        public AccessToken Issue(AuthUserDto user)
-        {
-            IssuedCount++;
-            return new AccessToken("token-for-" + user.Id, ExpiresAt);
-        }
     }
 }

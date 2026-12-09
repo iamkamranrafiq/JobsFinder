@@ -1,15 +1,28 @@
-import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { catchError, throwError } from 'rxjs';
+import { catchError, switchMap, throwError } from 'rxjs';
 
 import { AuthStore } from './auth.store';
 
-const ANONYMOUS_API = ['/api/auth/login', '/api/auth/register'];
+/** Called without an access token. */
+const ANONYMOUS_API = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh'];
+
+/** A 401 here never triggers a refresh: sign-out has already dropped the session. */
+const NO_REFRESH_API = [...ANONYMOUS_API, '/api/auth/logout'];
+
+function withToken(req: HttpRequest<unknown>, token: string | null): HttpRequest<unknown> {
+  return token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+}
+
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && error.status === 401;
+}
 
 /**
- * Sends the access token with every /api request. A 401 from a protected endpoint means the session is no
- * longer accepted, so it is dropped and the user is sent to sign in (F1.1-AC7).
+ * Sends the access token with every /api request. A 401 from a protected endpoint means the access token has
+ * expired or its session was revoked: the session is refreshed once and the request retried with the new token
+ * (F1.1-AC4). If the refresh is refused, the session is dropped and the user is sent to sign in (F1.1-AC7).
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith('/api/')) {
@@ -18,18 +31,35 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   const store = inject(AuthStore);
   const router = inject(Router);
-  const token = store.accessToken();
   const anonymous = ANONYMOUS_API.includes(req.url);
-  const request =
-    token && !anonymous ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+  const canRefresh = !NO_REFRESH_API.includes(req.url);
 
-  return next(request).pipe(
+  const signOut = () => {
+    store.clearSession();
+    void router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
+  };
+
+  return next(anonymous ? req : withToken(req, store.accessToken())).pipe(
     catchError((error: unknown) => {
-      if (!anonymous && error instanceof HttpErrorResponse && error.status === 401) {
-        store.clearSession();
-        void router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
+      if (!canRefresh || !isUnauthorized(error)) {
+        return throwError(() => error);
       }
-      return throwError(() => error);
+      return store.refreshSession().pipe(
+        switchMap((session) => {
+          if (!session) {
+            signOut();
+            return throwError(() => error);
+          }
+          return next(withToken(req, session.accessToken)).pipe(
+            catchError((retryError: unknown) => {
+              if (isUnauthorized(retryError)) {
+                signOut();
+              }
+              return throwError(() => retryError);
+            }),
+          );
+        }),
+      );
     }),
   );
 };

@@ -1,11 +1,11 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, firstValueFrom, of, throwError } from 'rxjs';
 
 import { AuthApi } from './auth.api';
 import { AuthResult, Credentials, SESSION_STORAGE_KEY } from './auth.model';
-import { AuthStore, safeReturnUrl, toAuthErrorMessage } from './auth.store';
+import { AuthStore, REFRESH_LOCK, safeReturnUrl, toAuthErrorMessage } from './auth.store';
 
 const session = (minutes = 15): AuthResult => ({
   accessToken: 'token-1',
@@ -23,6 +23,7 @@ function setup(api: Partial<Record<keyof AuthApi, (c?: Credentials) => Observabl
           register: api.register ?? (() => of(session())),
           login: api.login ?? (() => of(session())),
           logout: api.logout ?? (() => of(undefined)),
+          refresh: api.refresh ?? (() => of(session())),
         },
       },
     ],
@@ -160,5 +161,113 @@ describe('toAuthErrorMessage', () => {
         }),
       ),
     ).toBe('An account with this email already exists.');
+  });
+});
+
+describe('AuthStore.refreshSession', () => {
+  const realLocks = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
+
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    if (realLocks) {
+      Object.defineProperty(globalThis.navigator, 'locks', realLocks);
+    } else {
+      delete (globalThis.navigator as { locks?: unknown }).locks;
+    }
+  });
+
+  function fakeLocks(beforeRun: () => void = () => undefined) {
+    const names: string[] = [];
+    Object.defineProperty(globalThis.navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: async (name: string, run: () => Promise<unknown>) => {
+          names.push(name);
+          beforeRun();
+          return run();
+        },
+      },
+    });
+    return names;
+  }
+
+  it('F1.1-AC4 stores the new pair the API returns', async () => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session(-1)));
+    const fresh = { ...session(), accessToken: 'token-2' };
+    const { store } = setup({ refresh: () => of(fresh) });
+
+    expect(await firstValueFrom(store.refreshSession())).toEqual(fresh);
+    expect(store.accessToken()).toBe('token-2');
+    expect(store.isSignedIn()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY)!).accessToken).toBe('token-2');
+  });
+
+  it('F1.1-AC5 a refused refresh drops the session', async () => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session(-1)));
+    const { store } = setup({
+      refresh: () => throwError(() => new HttpErrorResponse({ status: 401 })),
+    });
+
+    expect(await firstValueFrom(store.refreshSession())).toBeNull();
+    expect(store.user()).toBeNull();
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+  });
+
+  it('F1.1-AC4 calls made while a refresh is running share it', async () => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session(-1)));
+    let calls = 0;
+    const { store } = setup({
+      refresh: () => {
+        calls++;
+        return of({ ...session(), accessToken: 'token-2' });
+      },
+    });
+    fakeLocks();
+
+    const [a, b] = await Promise.all([
+      firstValueFrom(store.refreshSession()),
+      firstValueFrom(store.refreshSession()),
+    ]);
+
+    expect(calls).toBe(1);
+    expect(a?.accessToken).toBe('token-2');
+    expect(b?.accessToken).toBe('token-2');
+  });
+
+  it('F1.1-AC5 holds the cross-tab lock and reuses a token another tab just stored', async () => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session(-1)));
+    let calls = 0;
+    const { store } = setup({
+      refresh: () => {
+        calls++;
+        return of(session());
+      },
+    });
+    // While this tab waits for the lock, another tab rotates the cookie and stores its new token.
+    const names = fakeLocks(() =>
+      localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify({ ...session(), accessToken: 'from-other-tab' }),
+      ),
+    );
+
+    const result = await firstValueFrom(store.refreshSession());
+
+    expect(names).toEqual([REFRESH_LOCK]);
+    expect(calls).toBe(0);
+    expect(result?.accessToken).toBe('from-other-tab');
+    expect(store.accessToken()).toBe('from-other-tab');
+  });
+
+  it('F1.1-AC4 picks up a session another tab stored', () => {
+    const { store } = setup();
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ ...session(), accessToken: 'tab-2' }),
+    );
+
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: SESSION_STORAGE_KEY }));
+
+    expect(store.accessToken()).toBe('tab-2');
   });
 });

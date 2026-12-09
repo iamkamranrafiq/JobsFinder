@@ -1,16 +1,41 @@
+using System.Security.Claims;
+using JobsFinder.Application.Auth;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 
 namespace JobsFinder.Api.ErrorHandling;
 
 /// <summary>
 /// F1.1-AC7: a request to a protected endpoint without a valid access token (missing, malformed, wrongly signed
-/// or expired) gets 401 RFC 9457 problem details with <c>code: "unauthenticated"</c>.
+/// or expired) gets 401 RFC 9457 problem details with <c>code: "unauthenticated"</c>. A token whose session was
+/// signed out or revoked for refresh-token reuse (F1.1-AC5) is refused the same way.
 /// </summary>
 internal static class AuthProblemDetails
 {
     public const string UnauthenticatedCode = "unauthenticated";
 
-    public static JwtBearerEvents CreateEvents() => new() { OnChallenge = WriteChallengeAsync };
+    public static JwtBearerEvents CreateEvents() => new()
+    {
+        OnTokenValidated = CheckSessionAsync,
+        OnChallenge = WriteChallengeAsync,
+    };
+
+    // One indexed lookup per authenticated request: sign-out and reuse revocation take effect at once.
+    private static async Task CheckSessionAsync(TokenValidatedContext context)
+    {
+        var principal = context.Principal;
+        if (!Guid.TryParse(principal?.FindFirstValue(AuthClaims.UserId), out var userId)
+            || !Guid.TryParse(principal.FindFirstValue(AuthClaims.SessionId), out var sessionId))
+        {
+            context.Fail("The access token names no session.");
+            return;
+        }
+
+        var sessions = context.HttpContext.RequestServices.GetRequiredService<IsSessionActiveHandler>();
+        if (!await sessions.HandleAsync(sessionId, userId, context.HttpContext.RequestAborted))
+        {
+            context.Fail("The session has ended.");
+        }
+    }
 
     private static async Task WriteChallengeAsync(JwtBearerChallengeContext context)
     {

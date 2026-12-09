@@ -24,6 +24,7 @@ public partial class ProtectedEndpointsTests(ApiFactory factory)
         "GET /health",
         "POST /api/auth/register",
         "POST /api/auth/login",
+        "POST /api/auth/refresh", // JF-22: the refresh cookie, not a bearer token, authenticates it.
         "GET /openapi/{documentName}.json",
     ];
 
@@ -110,7 +111,7 @@ public partial class ProtectedEndpointsTests(ApiFactory factory)
     {
         using var client = Anonymous();
         var otherKey = JwtSettings.From(new JwtOptions { SigningKey = "some-other-key-that-the-api-does-not-trust" }, isDevelopment: false);
-        var forged = new JwtAccessTokenIssuer(otherKey, TimeProvider.System).Issue(ApiFactory.TestUser).Value;
+        var forged = new JwtAccessTokenIssuer(otherKey, TimeProvider.System).Issue(ApiFactory.TestUser, ApiFactory.TestSessionId).Value;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", forged);
 
         await AssertUnauthenticatedProblemAsync(await client.GetAsync("/api/jobs"), "forged token");
