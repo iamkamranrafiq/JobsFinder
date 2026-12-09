@@ -1,5 +1,10 @@
 .topbar {
   gap: 16px;
+  // When the items wrap on a narrow screen (JF-21: Sign out moves to a second row), the toolbar grows with them
+  // instead of letting the second row overlap the page.
+  height: auto;
+  min-height: var(--mat-toolbar-standard-height, 64px);
+  padding-block: 4px;
   background: var(--mat-sys-surface-container);
   color: var(--mat-sys-on-surface);
   border-bottom: 1px solid var(--mat-sys-outline-variant);
@@ -29,7 +34,27 @@ nav {
 
 .account-email {
   font: var(--mat-sys-body-medium);
-  overflow-wrap: anywhere;
+  // A long email must never widen the toolbar (JF-21): cut it with an ellipsis; the full address is in the
+  // title, and in the Sign out button's title.
+  min-width: 0;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// On a phone the email is only announced (visually hidden), so the toolbar fits 375px.
+@media (max-width: 599px) {
+  .account-email {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    border: 0;
+  }
 }
 
 // D4-AC3: the active route is highlighted (and announced via aria-current).

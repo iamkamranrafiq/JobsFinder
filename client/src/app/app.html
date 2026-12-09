@@ -9,8 +9,17 @@
       >
     </nav>
     <div class="account">
-      <span class="account-email muted" data-testid="signed-in-email">{{ user.email }}</span>
-      <button mat-button type="button" (click)="auth.logout()">Sign out</button>
+      <span class="account-email muted" data-testid="signed-in-email" [attr.title]="user.email">{{
+        user.email
+      }}</span>
+      <button
+        mat-button
+        type="button"
+        [attr.title]="'Sign out ' + user.email"
+        (click)="auth.logout()"
+      >
+        Sign out
+      </button>
     </div>
   } @else {
     <div class="account">
