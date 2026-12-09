@@ -4,12 +4,16 @@ using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
 using JobsFinder.Domain.Sourcing;
+using JobsFinder.Domain.Tenants;
+using JobsFinder.Infrastructure.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 namespace JobsFinder.Infrastructure.Persistence;
 
-public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IUnitOfWork
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
+    : IdentityUserContext<AppUser, Guid>(options), IUnitOfWork
 {
     public DbSet<Job> Jobs => Set<Job>();
 
@@ -27,8 +31,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<Cycle> Cycles => Set<Cycle>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+    public DbSet<Tenant> Tenants => Set<Tenant>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        // Identity's model first (F1.1), so the configurations in this assembly can rename and tighten it.
+        base.OnModelCreating(builder);
+        builder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+    }
 
     /// <summary>
     /// <see cref="IUnitOfWork.SaveChangesAsync"/>: a unique-key violation surfaces as the persistence-neutral

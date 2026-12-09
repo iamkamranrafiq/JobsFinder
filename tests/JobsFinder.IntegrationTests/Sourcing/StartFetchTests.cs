@@ -174,7 +174,7 @@ public sealed class StartFetchTests(ApiFactory factory)
         host.Apify.ItemsJson = Items("1");
         host.Apify.Hold();
         using (var caller = host.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>() is Microsoft.AspNetCore.TestHost.TestServer server
-            ? server.CreateClient()
+            ? ApiFactory.SignInAsTestUser(server.CreateClient())
             : throw new InvalidOperationException("Test server expected."))
         {
             (await caller.PostAsJsonAsync("/api/sourcing/fetches", new { })).Dispose();

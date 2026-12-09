@@ -47,3 +47,6 @@ Thumbs.db
 /test-results/
 /playwright-report/
 /playwright/.cache/
+
+# Playwright sessions written by e2e/support/qa-auth-setup.ts (contain an access token)
+/e2e/.auth/

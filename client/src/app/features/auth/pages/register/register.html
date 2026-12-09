@@ -1,0 +1,18 @@
+<div class="auth-page">
+  <h1>Create your account</h1>
+  <mat-card appearance="outlined">
+    <mat-card-content>
+      <app-credentials-form
+        mode="register"
+        submitLabel="Create account"
+        [pending]="store.pending()"
+        [error]="store.error()"
+        (submitted)="onSubmit($event)"
+      />
+    </mat-card-content>
+  </mat-card>
+  <p class="muted">
+    Already have an account?
+    <a routerLink="/login" [queryParams]="returnUrl() ? { returnUrl: returnUrl() } : {}">Sign in</a>
+  </p>
+</div>

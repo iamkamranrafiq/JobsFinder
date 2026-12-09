@@ -117,3 +117,42 @@ test('F0.1-AC6 offers a download link to the original file', async ({ page }) =>
 
   await expect(page.getByRole('link', { name: 'Download original' })).toHaveAttribute('href', '/api/cv/doc-1/file');
 });
+
+test('F1.1-AC7 Download original downloads the file with the access token', async ({ page }) => {
+  await page.route('**/api/cv', (route) => route.fulfill({ status: 201, json: cv('Pdf', 'ada.pdf') }));
+  const authorization: (string | undefined)[] = [];
+  await page.route('**/api/cv/doc-1/file', async (route) => {
+    authorization.push(route.request().headers()['authorization']);
+    await route.fulfill({
+      contentType: 'application/pdf',
+      headers: { 'Content-Disposition': 'attachment; filename="ada.pdf"' },
+      body: '%PDF-1.4 stub',
+    });
+  });
+
+  await page.goto('/cv');
+  await chooseAndUpload(page, 'ada.pdf', 'application/pdf');
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download original' }).click();
+
+  expect((await download).suggestedFilename()).toBe('ada.pdf');
+  expect(authorization).toEqual(['Bearer e2e-stub-token']);
+  await expect(page.getByTestId('cv-download-error')).toHaveCount(0);
+});
+
+test('F1.1-AC7 a failed Download original shows the reason', async ({ page }) => {
+  await page.route('**/api/cv', (route) => route.fulfill({ status: 201, json: cv('Pdf', 'ada.pdf') }));
+  await page.route('**/api/cv/doc-1/file', (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({ title: 'The CV was not found.', status: 404, code: 'cv_not_found' }),
+    }),
+  );
+
+  await page.goto('/cv');
+  await chooseAndUpload(page, 'ada.pdf', 'application/pdf');
+  await page.getByRole('link', { name: 'Download original' }).click();
+
+  await expect(page.getByTestId('cv-download-error')).toHaveText('The CV was not found.');
+});
