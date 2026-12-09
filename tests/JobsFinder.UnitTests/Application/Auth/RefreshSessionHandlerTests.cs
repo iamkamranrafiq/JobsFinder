@@ -1,7 +1,6 @@
 using JobsFinder.Application.Auth;
 using JobsFinder.Application.Common;
 using JobsFinder.Domain.Auth;
-using JobsFinder.UnitTests.Application.Cv;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace JobsFinder.UnitTests.Application.Auth;
@@ -14,19 +13,22 @@ public class RefreshSessionHandlerTests
 
     private readonly MutableTimeProvider _time = new(Start);
     private readonly FakeAuthSessionRepository _sessions = new();
-    private readonly FakeUnitOfWork _unitOfWork = new();
+    private readonly FakeAuthUnitOfWork _unitOfWork;
     private readonly FakeTokenIssuer _tokens;
 
     public RefreshSessionHandlerTests()
     {
         _tokens = new FakeTokenIssuer(_time);
+        _unitOfWork = new FakeAuthUnitOfWork(_sessions);
         _sessions.Users[Ada.Id] = Ada;
     }
 
     private AuthSessionIssuer Issuer() => new(_sessions, _tokens, _unitOfWork, new AuthSessionSettings(), _time);
 
     private RefreshSessionHandler CreateRefresh() =>
-        new(_sessions, Issuer(), new RefreshSessionValidator(), _time, NullLogger<RefreshSessionHandler>.Instance);
+        new(_sessions, Issuer(), _unitOfWork, new RefreshSessionValidator(), _time, NullLogger<RefreshSessionHandler>.Instance);
+
+    private LogoutUserHandler CreateLogout() => new(_sessions, _time, NullLogger<LogoutUserHandler>.Instance);
 
     private Task<SignedInSession> SignInAsync() => Issuer().StartAsync(Ada, CancellationToken.None);
 
@@ -161,8 +163,7 @@ public class RefreshSessionHandlerTests
     public async Task Handle_SignedOutSession_Returns401_F1_1_AC4()
     {
         var signedIn = await SignInAsync();
-        await new LogoutUserHandler(_sessions, _time, NullLogger<LogoutUserHandler>.Instance)
-            .HandleAsync(Ada.Id, _tokens.SessionIds[0], CancellationToken.None);
+        await CreateLogout().HandleAsync(new LogoutUserCommand(Ada.Id, _tokens.SessionIds[0], null), CancellationToken.None);
 
         AssertSessionExpired(await RefreshAsync(signedIn.RefreshToken.Value));
     }
@@ -185,8 +186,7 @@ public class RefreshSessionHandlerTests
         await SignInAsync();
         await SignInAsync();
 
-        await new LogoutUserHandler(_sessions, _time, NullLogger<LogoutUserHandler>.Instance)
-            .HandleAsync(Ada.Id, _tokens.SessionIds[0], CancellationToken.None);
+        await CreateLogout().HandleAsync(new LogoutUserCommand(Ada.Id, _tokens.SessionIds[0], null), CancellationToken.None);
 
         Assert.Equal(SessionRevokedReason.SignedOut, _sessions.Sessions[0].RevokedReason);
         Assert.False(_sessions.Sessions[1].IsRevoked);
@@ -197,10 +197,80 @@ public class RefreshSessionHandlerTests
     {
         await SignInAsync();
 
-        await new LogoutUserHandler(_sessions, _time, NullLogger<LogoutUserHandler>.Instance)
-            .HandleAsync(Guid.NewGuid(), _tokens.SessionIds[0], CancellationToken.None);
+        await CreateLogout().HandleAsync(new LogoutUserCommand(Guid.NewGuid(), _tokens.SessionIds[0], null), CancellationToken.None);
 
         Assert.False(Assert.Single(_sessions.Sessions).IsRevoked);
+    }
+
+    [Fact]
+    public async Task Logout_ByRefreshCookieOnly_RevokesThatSession_F1_1_AC5()
+    {
+        var laptop = await SignInAsync();
+        await SignInAsync();
+
+        // The access token has expired, so only the refresh cookie identifies the session.
+        await CreateLogout().HandleAsync(new LogoutUserCommand(null, null, laptop.RefreshToken.Value), CancellationToken.None);
+
+        Assert.Equal(SessionRevokedReason.SignedOut, _sessions.Sessions[0].RevokedReason);
+        Assert.False(_sessions.Sessions[1].IsRevoked);
+        AssertSessionExpired(await RefreshAsync(laptop.RefreshToken.Value));
+    }
+
+    [Fact]
+    public async Task Logout_WithAnAlreadyUsedToken_EndsThatSessionOnlyAndIsNotReuse_F1_1_AC5()
+    {
+        var laptop = await SignInAsync();
+        var phone = await SignInAsync();
+        var rotated = (await RefreshAsync(laptop.RefreshToken.Value)).Value!;
+
+        await CreateLogout().HandleAsync(new LogoutUserCommand(null, null, laptop.RefreshToken.Value), CancellationToken.None);
+
+        Assert.Equal(SessionRevokedReason.SignedOut, _sessions.Sessions[0].RevokedReason);
+        AssertSessionExpired(await RefreshAsync(rotated.RefreshToken.Value));
+        Assert.True((await RefreshAsync(phone.RefreshToken.Value)).IsSuccess);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("unknown-token")]
+    public async Task Logout_NoOrUnknownToken_RevokesNothing_F1_1_AC5(string? token)
+    {
+        await SignInAsync();
+
+        await CreateLogout().HandleAsync(new LogoutUserCommand(null, null, token), CancellationToken.None);
+
+        Assert.False(Assert.Single(_sessions.Sessions).IsRevoked);
+    }
+
+    [Fact]
+    public void Logout_Command_ToStringNeverContainsTheRefreshToken_F1_1_BR2()
+    {
+        Assert.DoesNotContain("secret-token", new LogoutUserCommand(null, null, "secret-token").ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Handle_SavingTheNextTokenFails_OldTokenIsNotConsumedAndStillWorks_F1_1_AC4()
+    {
+        var signedIn = await SignInAsync();
+        _unitOfWork.FailNextSave = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RefreshAsync(signedIn.RefreshToken.Value));
+
+        // Rolled back with the failed save: a retry is a normal refresh, not a reuse that ends every device.
+        Assert.Empty(_sessions.ConsumedAt);
+        Assert.True((await RefreshAsync(signedIn.RefreshToken.Value)).IsSuccess);
+        Assert.False(Assert.Single(_sessions.Sessions).IsRevoked);
+    }
+
+    [Fact]
+    public async Task Handle_ConsumeAndIssue_RunInOneTransaction_F1_1_AC4()
+    {
+        var signedIn = await SignInAsync();
+
+        await RefreshAsync(signedIn.RefreshToken.Value);
+
+        Assert.Equal(1, _unitOfWork.Transactions);
     }
 
     [Fact]

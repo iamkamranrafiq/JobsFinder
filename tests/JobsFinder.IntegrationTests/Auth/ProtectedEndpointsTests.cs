@@ -25,6 +25,7 @@ public partial class ProtectedEndpointsTests(ApiFactory factory)
         "POST /api/auth/register",
         "POST /api/auth/login",
         "POST /api/auth/refresh", // JF-22: the refresh cookie, not a bearer token, authenticates it.
+        "POST /api/auth/logout", // JF-22: also works by refresh cookie once the access token has expired; 401 with neither.
         "GET /openapi/{documentName}.json",
     ];
 
@@ -74,7 +75,8 @@ public partial class ProtectedEndpointsTests(ApiFactory factory)
     {
         using var client = Anonymous();
         var protectedEndpoints = Endpoints().Where(e => !e.Anonymous).ToList();
-        Assert.True(protectedEndpoints.Count >= 15, $"Only {protectedEndpoints.Count} protected endpoints found.");
+        // 14 since JF-22 made /api/auth/logout anonymous-capable (it still answers 401 without credentials).
+        Assert.True(protectedEndpoints.Count >= 14, $"Only {protectedEndpoints.Count} protected endpoints found.");
 
         foreach (var (method, pattern, _) in protectedEndpoints)
         {

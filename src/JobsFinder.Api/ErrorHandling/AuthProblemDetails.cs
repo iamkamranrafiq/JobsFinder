@@ -12,6 +12,21 @@ namespace JobsFinder.Api.ErrorHandling;
 internal static class AuthProblemDetails
 {
     public const string UnauthenticatedCode = "unauthenticated";
+    public const string UnauthenticatedTitle = "Sign-in required.";
+
+    /// <summary>
+    /// The same 401 the bearer challenge writes, for an anonymous-capable endpoint that found no credentials of its
+    /// own (sign-out with neither a valid access token nor a refresh cookie).
+    /// </summary>
+    public static IResult Unauthenticated(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        http.Response.Headers.WWWAuthenticate = "Bearer";
+        return Results.Problem(
+            statusCode: StatusCodes.Status401Unauthorized,
+            title: UnauthenticatedTitle,
+            extensions: new Dictionary<string, object?> { ["code"] = UnauthenticatedCode });
+    }
 
     public static JwtBearerEvents CreateEvents() => new()
     {
@@ -54,7 +69,7 @@ internal static class AuthProblemDetails
             ProblemDetails =
             {
                 Status = StatusCodes.Status401Unauthorized,
-                Title = "Sign-in required.",
+                Title = UnauthenticatedTitle,
                 Extensions = { ["code"] = UnauthenticatedCode },
             },
         });

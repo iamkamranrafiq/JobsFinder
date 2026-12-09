@@ -1,3 +1,4 @@
+using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Auth;
 using JobsFinder.Domain.Auth;
 
@@ -85,4 +86,47 @@ internal sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
     public DateTimeOffset Now { get; set; } = now;
 
     public override DateTimeOffset GetUtcNow() => Now;
+}
+
+/// <summary>A unit of work whose transaction rolls the fake repository back when the work throws, like the database.</summary>
+internal sealed class FakeAuthUnitOfWork(FakeAuthSessionRepository repository) : IUnitOfWork
+{
+    public int Transactions { get; private set; }
+
+    /// <summary>The next save throws, e.g. the database went away.</summary>
+    public bool FailNextSave { get; set; }
+
+    public Task<int> SaveChangesAsync(CancellationToken cancellationToken)
+    {
+        if (FailNextSave)
+        {
+            FailNextSave = false;
+            throw new InvalidOperationException("The save failed.");
+        }
+
+        return Task.FromResult(1);
+    }
+
+    public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        Transactions++;
+        var consumed = new Dictionary<Guid, DateTimeOffset>(repository.ConsumedAt);
+        var tokens = repository.Tokens.ToList();
+        try
+        {
+            return await work(cancellationToken);
+        }
+        catch
+        {
+            repository.ConsumedAt.Clear();
+            foreach (var (id, at) in consumed)
+            {
+                repository.ConsumedAt[id] = at;
+            }
+
+            repository.Tokens.Clear();
+            repository.Tokens.AddRange(tokens);
+            throw;
+        }
+    }
 }

@@ -24,7 +24,13 @@ export class AuthApi {
     });
   }
 
+  /**
+   * Revokes this device's session. The header lets the API find it through the refresh cookie when the access
+   * token has already expired.
+   */
   logout(): Observable<void> {
-    return this.http.post<void>('/api/auth/logout', null);
+    return this.http.post<void>('/api/auth/logout', null, {
+      headers: { [CLIENT_HEADER.name]: CLIENT_HEADER.value },
+    });
   }
 }

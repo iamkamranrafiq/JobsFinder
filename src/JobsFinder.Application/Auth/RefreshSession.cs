@@ -1,4 +1,5 @@
 using FluentValidation;
+using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Common;
 using JobsFinder.Domain.Auth;
 using Microsoft.Extensions.Logging;
@@ -27,6 +28,7 @@ public sealed class RefreshSessionValidator : AbstractValidator<RefreshSessionCo
 public sealed partial class RefreshSessionHandler(
     IAuthSessionRepository sessions,
     AuthSessionIssuer issuer,
+    IUnitOfWork unitOfWork,
     IValidator<RefreshSessionCommand> validator,
     TimeProvider timeProvider,
     ILogger<RefreshSessionHandler> logger)
@@ -60,13 +62,19 @@ public sealed partial class RefreshSessionHandler(
             return AuthErrors.SessionExpired;
         }
 
-        // Atomic: of two requests racing with the same token, one wins and the other is a reuse.
-        if (!await sessions.TryConsumeAsync(token.TokenId, now, cancellationToken))
+        // Consume and issue in one transaction: if the next token cannot be saved, the old one is not left consumed
+        // (a retry would otherwise look like reuse and revoke every device). The consume itself is atomic: of two
+        // requests racing with the same token, one wins and the other is a reuse.
+        var next = await unitOfWork.ExecuteInTransactionAsync<SignedInSession?>(
+            async ct => await sessions.TryConsumeAsync(token.TokenId, now, ct)
+                ? await issuer.ContinueAsync(token.User, token.SessionId, ct)
+                : null,
+            cancellationToken);
+        if (next is null)
         {
             return await RevokeAllForReuseAsync(token, now, cancellationToken);
         }
 
-        var next = await issuer.ContinueAsync(token.User, token.SessionId, cancellationToken);
         LogRefreshed(logger, token.User.Id, token.SessionId);
         return next;
     }

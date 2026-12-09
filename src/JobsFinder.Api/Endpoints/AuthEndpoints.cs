@@ -54,18 +54,32 @@ internal static class AuthEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
-        // Requires sign-in (fallback policy). Revokes this device's session and drops its refresh cookie.
+        // Revokes this device's session and drops its refresh cookie. Anonymous so that it also works after the
+        // 15-min access token has expired: then the refresh cookie (with the anti-CSRF header) names the session.
+        // With neither a valid access token nor that cookie it is the usual 401 (F1.1-AC7).
         group.MapPost("/logout", async (ClaimsPrincipal user, LogoutUserHandler handler, HttpContext http, CancellationToken ct) =>
             {
-                if (Guid.TryParse(user.FindFirstValue(AuthClaims.UserId), out var userId)
-                    && Guid.TryParse(user.FindFirstValue(AuthClaims.SessionId), out var sessionId))
+                Guid? userId = null;
+                Guid? sessionId = null;
+                if (user.Identity?.IsAuthenticated == true
+                    && Guid.TryParse(user.FindFirstValue(AuthClaims.UserId), out var uid)
+                    && Guid.TryParse(user.FindFirstValue(AuthClaims.SessionId), out var sid))
                 {
-                    await handler.HandleAsync(userId, sessionId, ct);
+                    userId = uid;
+                    sessionId = sid;
                 }
 
+                var refreshToken = RefreshTokenCookie.HasClientHeader(http.Request) ? RefreshTokenCookie.Read(http.Request) : null;
+                if (userId is null && refreshToken is null)
+                {
+                    return AuthProblemDetails.Unauthenticated(http);
+                }
+
+                await handler.HandleAsync(new LogoutUserCommand(userId, sessionId, refreshToken), ct);
                 RefreshTokenCookie.Delete(http.Response);
                 return Results.NoContent();
             })
+            .AllowAnonymous()
             .WithName("Logout")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized);

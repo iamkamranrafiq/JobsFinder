@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.Net.Http.Headers;
 
 namespace JobsFinder.IntegrationTests.Auth;
@@ -25,7 +26,36 @@ public class RefreshTokenTests(ApiFactory factory)
     /// <summary>One signed-in device: its access token and its current refresh token.</summary>
     private sealed record Device(string AccessToken, string RefreshToken, AuthUserDto User);
 
-    private static string NewEmail() => $"refresh-{Guid.NewGuid():N}@example.com";
+    private static string NewEmail() => $"rt-{Guid.NewGuid():N}@example.com";
+
+    private static IEnumerable<string> PropertyNames(JsonElement element) =>
+        element.ValueKind switch
+        {
+            JsonValueKind.Object => element.EnumerateObject().SelectMany(p => PropertyNames(p.Value).Prepend(p.Name)),
+            JsonValueKind.Array => element.EnumerateArray().SelectMany(PropertyNames),
+            _ => [],
+        };
+
+    private static Task<HttpResponseMessage> LogoutAsync(HttpClient client, string? accessToken, string? refreshToken, bool clientHeader = true)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+        if (accessToken is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        }
+
+        if (refreshToken is not null)
+        {
+            request.Headers.Add(HeaderNames.Cookie, $"{CookieName}={refreshToken}");
+        }
+
+        if (clientHeader)
+        {
+            request.Headers.Add("X-JobsFinder-Client", "web");
+        }
+
+        return client.SendAsync(request);
+    }
 
     // Cookies are handled by hand: the cookie is Secure and the test server speaks http.
     private HttpClient Anonymous()
@@ -166,9 +196,10 @@ public class RefreshTokenTests(ApiFactory factory)
         Assert.Equal(Microsoft.Net.Http.Headers.SameSiteMode.Strict, cookie.SameSite);
         Assert.Equal("/api/auth", cookie.Path.ToString());
 
+        // The token value is nowhere in the body, and no property carries a refresh token.
         var body = await response.Content.ReadAsStringAsync();
         Assert.DoesNotContain(cookie.Value.ToString(), body, StringComparison.Ordinal);
-        Assert.DoesNotContain("refresh", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(PropertyNames(JsonDocument.Parse(body).RootElement), n => n.Contains("refresh", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -365,7 +396,7 @@ public class RefreshTokenTests(ApiFactory factory)
     }
 
     [Fact]
-    public async Task ProtectedEndpoint_TokenForUnknownOrMissingSession_Returns401_F1_1_AC5()
+    public async Task ProtectedEndpoint_TokenForUnknownSession_Returns401_F1_1_AC5()
     {
         using var client = Anonymous();
 
@@ -384,6 +415,95 @@ public class RefreshTokenTests(ApiFactory factory)
 
         // A token for the test user that names someone else's session is refused.
         Assert.Equal(HttpStatusCode.Unauthorized, await GetJobsStatusAsync(client, ApiFactory.IssueToken(sessionId: otherSid)));
+    }
+
+    [Fact]
+    public async Task ProtectedEndpoint_ValidTokenWithoutSessionClaim_Returns401ProblemDetails_F1_1_AC5()
+    {
+        using var client = Anonymous();
+        // Correctly signed, right issuer and audience, unexpired, the test user's real claims: only `sid` is missing,
+        // like every access token issued before JF-22.
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(ApiFactory.TestSigningKey));
+        var noSid = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "JobsFinder",
+            Audience = "JobsFinder",
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
+            Claims = new Dictionary<string, object>
+            {
+                [AuthClaims.UserId] = ApiFactory.TestUser.Id.ToString(),
+                [AuthClaims.Email] = ApiFactory.TestUser.Email,
+                [AuthClaims.TenantId] = ApiFactory.TestUser.TenantId.ToString(),
+            },
+        });
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/jobs");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", noSid);
+
+        await AssertProblemAsync(await client.SendAsync(request), HttpStatusCode.Unauthorized, "unauthenticated");
+    }
+
+    [Fact]
+    public async Task Logout_ExpiredAccessTokenWithRefreshCookie_RevokesSessionAndClearsCookie_F1_1_AC5()
+    {
+        using var client = Anonymous();
+        var email = NewEmail();
+        var laptop = await RegisterAsync(client, email);
+        var phone = await LoginAsync(client, email);
+        var sid = Guid.Parse(new JsonWebToken(laptop.AccessToken).GetClaim(AuthClaims.SessionId).Value);
+        var expired = ApiFactory.IssueToken(laptop.User, new ShiftedTime(TimeSpan.FromHours(-1)), sid);
+
+        var response = await LogoutAsync(client, expired, laptop.RefreshToken);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var cleared = RefreshCookie(response);
+        Assert.NotNull(cleared);
+        Assert.True(cleared.Expires < DateTimeOffset.UtcNow);
+
+        // The cookie can no longer be swapped for an access token; the other device is untouched.
+        await AssertProblemAsync(await RefreshAsync(client, laptop.RefreshToken), HttpStatusCode.Unauthorized, "auth_session_expired");
+        var sessions = await SessionsOfAsync(laptop.User.Id);
+        Assert.Equal(SessionRevokedReason.SignedOut, sessions.Single(s => s.Id == sid).RevokedReason);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(client, phone.RefreshToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_RefreshCookieOnly_RevokesSession_F1_1_AC5()
+    {
+        using var client = Anonymous();
+        var device = await RegisterAsync(client, NewEmail());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await LogoutAsync(client, accessToken: null, device.RefreshToken)).StatusCode);
+
+        await AssertProblemAsync(await RefreshAsync(client, device.RefreshToken), HttpStatusCode.Unauthorized, "auth_session_expired");
+        Assert.Equal(HttpStatusCode.Unauthorized, await GetJobsStatusAsync(client, device.AccessToken));
+    }
+
+    [Fact]
+    public async Task Logout_CookieWithoutClientHeaderAndNoAccessToken_Returns401AndKeepsTheSession_F1_1_AC5()
+    {
+        using var client = Anonymous();
+        var device = await RegisterAsync(client, NewEmail());
+
+        // A cross-site form cannot send the header, so it cannot sign the user out through the cookie.
+        await AssertProblemAsync(
+            await LogoutAsync(client, accessToken: null, device.RefreshToken, clientHeader: false),
+            HttpStatusCode.Unauthorized,
+            "unauthenticated");
+
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(client, device.RefreshToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_ExpiredAccessTokenAndNoCookie_Returns401_F1_1_AC7()
+    {
+        using var client = Anonymous();
+        var expired = ApiFactory.IssueToken(time: new ShiftedTime(TimeSpan.FromHours(-1)));
+
+        var response = await LogoutAsync(client, expired, refreshToken: null);
+
+        await AssertProblemAsync(response, HttpStatusCode.Unauthorized, "unauthenticated");
+        Assert.Equal("Bearer", response.Headers.WwwAuthenticate.ToString());
     }
 
     private sealed class ShiftedTime(TimeSpan offset) : TimeProvider
