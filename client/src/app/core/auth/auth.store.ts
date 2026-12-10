@@ -23,6 +23,7 @@ import {
   shareReplay,
   switchMap,
   tap,
+  throwError,
 } from 'rxjs';
 
 import { ProblemDetails, toErrorMessage } from '../http/problem-details';
@@ -80,6 +81,11 @@ function withRefreshLock<T>(work: () => Observable<T>): Observable<T> {
   }
   // request() resolves with what the callback resolves with; its typing does not unwrap the promise.
   return from(locks.request(REFRESH_LOCK, () => firstValueFrom(defer(work))) as Promise<T>);
+}
+
+/** F1.1-BR4: the refresh was rate-limited (429), which says nothing about the session. */
+function isRateLimited(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && error.status === 429;
 }
 
 /** Only in-app paths, so a crafted link cannot send the user to another site after sign-in. */
@@ -152,6 +158,8 @@ export const AuthStore = signalStore(
       /**
        * F1.1-AC4: swaps the refresh cookie for a new pair and stores it. Emits the new session, or null when the
        * API refuses (signed out, expired, or revoked for reuse, F1.1-AC5); the session is then dropped.
+       * A rate-limited refresh (429, F1.1-BR4) says nothing about the session: it is kept and the error is passed
+       * on, so the user is not signed out and sees why the call failed. Any other failure drops the session.
        */
       refreshSession(): Observable<AuthResult | null> {
         if (refreshing) {
@@ -164,7 +172,10 @@ export const AuthStore = signalStore(
           return isFresh(stored) && stored.accessToken !== staleToken ? of(stored) : api.refresh();
         }).pipe(
           tap((session) => setSession(session)),
-          catchError(() => {
+          catchError((error: unknown) => {
+            if (isRateLimited(error)) {
+              return throwError(() => error);
+            }
             setSession(null);
             return of(null);
           }),

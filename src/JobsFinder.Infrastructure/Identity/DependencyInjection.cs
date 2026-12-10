@@ -32,6 +32,10 @@ public static class IdentityDependencyInjection
                 o.User.RequireUniqueEmail = true;
                 // The user name is the email, which the validator already checks.
                 o.User.AllowedUserNameCharacters = string.Empty;
+                // F1.1-BR3: 5 consecutive wrong passwords lock the account for 15 min (Identity's default is 5 min).
+                o.Lockout.AllowedForNewUsers = true;
+                o.Lockout.MaxFailedAccessAttempts = AuthLimits.MaxFailedSignInAttempts;
+                o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(AuthLimits.LockoutMinutes);
             })
             .AddPasswordValidator<BreachedPasswordValidator>()
             .AddEntityFrameworkStores<AppDbContext>();

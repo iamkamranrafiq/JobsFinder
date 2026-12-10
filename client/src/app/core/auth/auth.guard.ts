@@ -1,6 +1,6 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { map } from 'rxjs';
+import { catchError, map, of } from 'rxjs';
 
 import { AuthStore } from './auth.store';
 
@@ -19,7 +19,11 @@ export const authGuard: CanActivateFn = (_route, state) => {
   if (!store.hasSession()) {
     return toLogin();
   }
-  return store.refreshSession().pipe(map((session) => (session ? true : toLogin())));
+  // A refresh that failed for another reason (e.g. rate-limited, F1.1-BR4) keeps the session but cannot vouch for it.
+  return store.refreshSession().pipe(
+    map((session) => (session ? true : toLogin())),
+    catchError(() => of(toLogin())),
+  );
 };
 
 /** Keeps a signed-in user off the sign-in and register pages. */

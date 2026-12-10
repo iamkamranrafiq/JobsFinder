@@ -40,6 +40,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>The never-revoked session that <see cref="IssueToken"/>'s tokens belong to.</summary>
     public static readonly Guid TestSessionId = Guid.Parse("0193a000-0000-7000-8000-000000000003");
 
+    /// <summary>The auth rate limit used by every host built from this factory: high enough never to be hit.</summary>
+    public const string UnlimitedAuthRequests = "100000";
+
     private static readonly JwtSettings TestJwt = JwtSettings.From(new JwtOptions { SigningKey = TestSigningKey }, isDevelopment: false);
 
     private readonly PostgreSqlContainer _db = new PostgreSqlBuilder("postgres:17-alpine").Build();
@@ -66,6 +69,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("AI:Provider", "Stub");
         builder.UseSetting("Apify:Token", string.Empty);
         builder.UseSetting("Auth:Jwt:SigningKey", TestSigningKey);
+        // F1.1-BR4: the suites call /api/auth/* far more than 10 times a minute from one (missing) client IP. The limit
+        // is raised here, not switched off; AuthRateLimitTests builds its own host with the real limit.
+        builder.UseSetting("RateLimiting:Auth:PermitLimit", UnlimitedAuthRequests);
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IAIProvider>();

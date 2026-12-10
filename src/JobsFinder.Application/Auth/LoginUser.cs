@@ -19,7 +19,10 @@ public sealed class LoginUserValidator : AbstractValidator<LoginUserCommand>
     }
 }
 
-/// <summary>Signs an existing user in. Lockout after failed attempts is JF-23.</summary>
+/// <summary>
+/// Signs an existing user in. Five consecutive wrong passwords lock the account for 15 minutes, and a locked account
+/// is refused even with the right password (F1.1-AC3, BR3; the counting is Identity's lockout).
+/// </summary>
 public sealed partial class LoginUserHandler(
     IIdentityService identity,
     AuthSessionIssuer sessions,
@@ -34,17 +37,47 @@ public sealed partial class LoginUserHandler(
             return validation.ToError();
         }
 
-        var user = await identity.FindByCredentialsAsync(command.Email.Trim(), command.Password, cancellationToken);
-        if (user is null)
+        var check = await identity.CheckCredentialsAsync(command.Email.Trim(), command.Password, cancellationToken);
+        switch (check.Status)
         {
-            LogSignInFailed(logger);
-            return AuthErrors.InvalidCredentials;
+            case CredentialCheckStatus.Succeeded:
+                break;
+
+            case CredentialCheckStatus.LockedOut:
+                LogLockout(check);
+                return AuthErrors.LockedOut;
+
+            default:
+                if (check.AccountId is { } accountId)
+                {
+                    LogWrongPassword(logger, accountId, check.FailedAttempts, AuthLimits.MaxFailedSignInAttempts);
+                }
+                else
+                {
+                    LogSignInFailed(logger);
+                }
+
+                return AuthErrors.InvalidCredentials;
         }
 
+        var user = check.User!;
         // Each sign-in starts its own session, so a second device does not end the first (F1.1 edge case).
         var session = await sessions.StartAsync(user, cancellationToken);
         LogSignedIn(logger, user.Id, user.TenantId);
         return session;
+    }
+
+    private void LogLockout(CredentialCheck check)
+    {
+        var accountId = check.AccountId.GetValueOrDefault();
+        if (check.LockedUntil is { } until)
+        {
+            LogLockedOut(logger, accountId, AuthLimits.MaxFailedSignInAttempts, until);
+        }
+        else
+        {
+            LogRefusedWhileLocked(logger, accountId);
+        }
     }
 
     // Auth events (F1.5 turns these into audit rows). Ids only: the email is PII.
@@ -53,4 +86,13 @@ public sealed partial class LoginUserHandler(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Auth: sign-in failed (wrong email or password)")]
     private static partial void LogSignInFailed(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Auth: sign-in failed for user {UserId}, wrong password ({FailedAttempts} of {MaxAttempts})")]
+    private static partial void LogWrongPassword(ILogger logger, Guid userId, int failedAttempts, int maxAttempts);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Auth: user {UserId} locked out after {MaxAttempts} failed sign-ins (until {LockedUntil:O})")]
+    private static partial void LogLockedOut(ILogger logger, Guid userId, int maxAttempts, DateTimeOffset lockedUntil);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Auth: sign-in refused, user {UserId} is locked out")]
+    private static partial void LogRefusedWhileLocked(ILogger logger, Guid userId);
 }

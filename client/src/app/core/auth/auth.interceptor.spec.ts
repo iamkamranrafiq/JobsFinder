@@ -95,6 +95,27 @@ describe('authInterceptor', () => {
     expect(navigations).toHaveLength(1);
   });
 
+  it('F1.1-BR4 a rate-limited refresh passes its error on and keeps the user signed in', async () => {
+    const { http, backend, store, navigations } = setup(true);
+    let failure: unknown;
+
+    http.get('/api/cv/active').subscribe({ error: (e: unknown) => (failure = e) });
+    backend.expectOne('/api/cv/active').flush(UNAUTHORIZED, UNAUTHORIZED_STATUS);
+    await settle();
+    backend
+      .expectOne('/api/auth/refresh')
+      .flush(
+        { title: 'Too many attempts. Wait a minute and try again.', code: 'auth_rate_limited' },
+        { status: 429, statusText: 'Too Many Requests' },
+      );
+    await settle();
+
+    expect((failure as { status?: number }).status).toBe(429);
+    expect(store.user()).not.toBeNull();
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
+    expect(navigations).toHaveLength(0);
+  });
+
   it('F1.1-AC4 a 401 refreshes the session once and retries the request with the new token', async () => {
     const { http, backend, store, navigations } = setup(true);
     let body: unknown;

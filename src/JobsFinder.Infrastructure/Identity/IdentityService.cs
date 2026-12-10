@@ -14,7 +14,7 @@ internal sealed class IdentityService(
     IPasswordHasher<AppUser> passwordHasher,
     AppDbContext db) : IIdentityService
 {
-    // Verified when the email is unknown, so a wrong email costs as much time as a wrong password.
+    // Verified when the email is unknown or the account locked, so those cost as much time as a wrong password.
     private static readonly Lazy<string> TimingHash =
         new(() => new PasswordHasher<AppUser>().HashPassword(new AppUser(), Guid.NewGuid().ToString()));
 
@@ -59,21 +59,46 @@ internal sealed class IdentityService(
         return new AuthUserDto(user.Id, user.TenantId, user.Email!);
     }
 
-    public async Task<AuthUserDto?> FindByCredentialsAsync(string email, string password, CancellationToken cancellationToken)
+    public async Task<CredentialCheck> CheckCredentialsAsync(string email, string password, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var user = await users.FindByEmailAsync(email);
         if (user is null)
         {
-            passwordHasher.VerifyHashedPassword(new AppUser(), TimingHash.Value, password);
-            return null;
+            SpendHashingTime(password);
+            return CredentialCheck.UnknownAccount();
         }
 
-        return await users.CheckPasswordAsync(user, password)
-            ? new AuthUserDto(user.Id, user.TenantId, user.Email!)
-            : null;
+        // F1.1-AC3: a locked account is refused even with the right password. The password is not checked and the
+        // attempt is not counted, so the lock is never extended (as SignInManager does).
+        if (await users.IsLockedOutAsync(user))
+        {
+            SpendHashingTime(password);
+            return CredentialCheck.StillLocked(user.Id);
+        }
+
+        if (await users.CheckPasswordAsync(user, password))
+        {
+            if (user.AccessFailedCount > 0)
+            {
+                await users.ResetAccessFailedCountAsync(user);
+            }
+
+            return CredentialCheck.Success(new AuthUserDto(user.Id, user.TenantId, user.Email!));
+        }
+
+        // F1.1-BR3: counts the failure; the 5th in a row sets LockoutEnd = now + 15 min and resets the count. A lost
+        // concurrent update only under-counts (it never locks early), so the result is ignored.
+        await users.AccessFailedAsync(user);
+        return await users.IsLockedOutAsync(user)
+            ? CredentialCheck.LockedNow(user.Id, user.LockoutEnd)
+            : CredentialCheck.WrongPassword(user.Id, user.AccessFailedCount);
     }
+
+    // Verifies a throwaway hash so that an unknown or locked account answers as slowly as a password check.
+    private void SpendHashingTime(string password) =>
+        passwordHasher.VerifyHashedPassword(new AppUser(), TimingHash.Value, password);
 
     private void Detach(Tenant tenant, AppUser user)
     {
