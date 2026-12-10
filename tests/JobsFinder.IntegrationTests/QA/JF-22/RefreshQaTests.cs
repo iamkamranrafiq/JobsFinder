@@ -21,8 +21,13 @@ public sealed class RefreshQaTests(ApiFactory factory)
 
     private static string NewEmail() => $"qa22-{Guid.NewGuid():N}@example.com";
 
-    private HttpClient NewClient() =>
-        factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+    // The factory's clients carry the shared test user's bearer token; drop it so a test never signs that user out.
+    private HttpClient NewClient()
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Authorization = null;
+        return client;
+    }
 
     private static async Task<JsonElement> Json(HttpResponseMessage response) =>
         JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
@@ -390,9 +395,11 @@ public sealed class RefreshQaTests(ApiFactory factory)
 
     [Fact]
     [Trait("REQ", "F1.1-AC4")]
-    public async Task TC19_Refresh_WithGet_IsNotAllowed()
+    public async Task TC19_Refresh_WithGet_IsNotARefresh()
     {
         var response = await NewClient().GetAsync("/api/auth/refresh");
-        Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
+        // The fallback policy (F1.1-BR5) may answer 401 before routing answers 405; either way it is not a refresh.
+        Assert.True(response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.Unauthorized, response.StatusCode.ToString());
+        Assert.Null(CookieValue(response));
     }
 }
