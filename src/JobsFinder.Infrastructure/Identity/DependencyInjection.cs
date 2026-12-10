@@ -1,5 +1,6 @@
 using JobsFinder.Application.Auth;
 using JobsFinder.Infrastructure.Persistence;
+using JobsFinder.Infrastructure.Persistence.Repositories;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,7 +9,7 @@ namespace JobsFinder.Infrastructure.Identity;
 public static class IdentityDependencyInjection
 {
     /// <summary>
-    /// Accounts, password policy and access tokens (F1.1). Only the API host calls this, so a worker host needs
+    /// Accounts, password policy, access tokens and refresh-token sessions (F1.1). Only the API host calls this, so a worker host needs
     /// no signing key. Returns the token settings for the API's bearer validation.
     /// </summary>
     public static JwtSettings AddIdentityAuth(this IServiceCollection services, IConfiguration configuration, bool isDevelopment)
@@ -37,6 +38,8 @@ public static class IdentityDependencyInjection
 
         services.AddScoped<IIdentityService, IdentityService>();
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
+        services.AddSingleton(new AuthSessionSettings(settings.RefreshTokenLifetime));
+        services.AddScoped<IAuthSessionRepository, AuthSessionRepository>();
         services.AddSingleton<IBreachedPasswordList, EmbeddedBreachedPasswordList>();
 
         return settings;

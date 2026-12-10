@@ -1,5 +1,6 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Domain.Applying;
+using JobsFinder.Domain.Auth;
 using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
@@ -33,11 +34,30 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
 
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
+
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         // Identity's model first (F1.1), so the configurations in this assembly can rename and tighten it.
         base.OnModelCreating(builder);
         builder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+    }
+
+    /// <inheritdoc />
+    public async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (Database.CurrentTransaction is not null)
+        {
+            return await work(cancellationToken);
+        }
+
+        await using var transaction = await Database.BeginTransactionAsync(cancellationToken);
+        var result = await work(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
     }
 
     /// <summary>

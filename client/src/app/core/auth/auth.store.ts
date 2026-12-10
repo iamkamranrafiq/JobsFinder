@@ -2,9 +2,28 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { computed, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { tapResponse } from '@ngrx/operators';
-import { patchState, signalStore, withComputed, withMethods, withState } from '@ngrx/signals';
+import {
+  patchState,
+  signalStore,
+  withComputed,
+  withHooks,
+  withMethods,
+  withState,
+} from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
-import { Observable, pipe, switchMap, tap } from 'rxjs';
+import {
+  Observable,
+  catchError,
+  defer,
+  finalize,
+  firstValueFrom,
+  from,
+  of,
+  pipe,
+  shareReplay,
+  switchMap,
+  tap,
+} from 'rxjs';
 
 import { ProblemDetails, toErrorMessage } from '../http/problem-details';
 import { AuthApi } from './auth.api';
@@ -43,6 +62,26 @@ function writeSession(session: AuthResult | null): void {
   }
 }
 
+function isFresh(session: AuthResult | null): session is AuthResult {
+  return !!session && Date.parse(session.expiresAt) > Date.now();
+}
+
+/** Name of the cross-tab lock: tabs share the refresh cookie, so only one may rotate it at a time. */
+export const REFRESH_LOCK = 'jobsfinder.refresh';
+
+/**
+ * Runs `work` while holding the cross-tab refresh lock. Two tabs presenting the same refresh token would look like
+ * a reuse and revoke every session (F1.1-AC5). Without the Web Locks API it runs unguarded.
+ */
+function withRefreshLock<T>(work: () => Observable<T>): Observable<T> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) {
+    return defer(work);
+  }
+  // request() resolves with what the callback resolves with; its typing does not unwrap the promise.
+  return from(locks.request(REFRESH_LOCK, () => firstValueFrom(defer(work))) as Promise<T>);
+}
+
 /** Only in-app paths, so a crafted link cannot send the user to another site after sign-in. */
 export function safeReturnUrl(url: string | null | undefined): string {
   return url && url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\') ? url : '/';
@@ -62,8 +101,9 @@ export function toAuthErrorMessage(error: unknown): string {
 }
 
 /**
- * The signed-in session (F1.1). App-wide, so it is provided in root. The session is kept in localStorage so a
- * reload keeps the user signed in until the access token expires (refresh tokens come with JF-22).
+ * The signed-in session (F1.1). App-wide, so it is provided in root. The 15-min access token is kept in
+ * localStorage so a reload and other tabs reuse it; the 7-day refresh token is an httpOnly cookie the page never
+ * sees. An expired access token is swapped for a new pair through `refreshSession` (F1.1-AC4).
  */
 export const AuthStore = signalStore(
   { providedIn: 'root' },
@@ -77,6 +117,9 @@ export const AuthStore = signalStore(
       writeSession(session);
       patchState(store, { session });
     };
+
+    // One refresh at a time in this tab; concurrent callers share it.
+    let refreshing: Observable<AuthResult | null> | null = null;
 
     const signIn = (call: (credentials: Credentials) => Observable<AuthResult>) =>
       rxMethod<SignInRequest>(
@@ -100,15 +143,42 @@ export const AuthStore = signalStore(
     return {
       /** True while the stored access token has not expired. */
       isSignedIn(): boolean {
-        const session = store.session();
-        return !!session && Date.parse(session.expiresAt) > Date.now();
+        return isFresh(store.session());
+      },
+      /** True if a session was ever stored here, expired or not: a refresh may restore it. */
+      hasSession(): boolean {
+        return store.session() !== null;
+      },
+      /**
+       * F1.1-AC4: swaps the refresh cookie for a new pair and stores it. Emits the new session, or null when the
+       * API refuses (signed out, expired, or revoked for reuse, F1.1-AC5); the session is then dropped.
+       */
+      refreshSession(): Observable<AuthResult | null> {
+        if (refreshing) {
+          return refreshing;
+        }
+        const staleToken = store.session()?.accessToken ?? null;
+        refreshing = withRefreshLock(() => {
+          // Another tab may have refreshed while this one waited for the lock: use its token, don't rotate again.
+          const stored = readSession();
+          return isFresh(stored) && stored.accessToken !== staleToken ? of(stored) : api.refresh();
+        }).pipe(
+          tap((session) => setSession(session)),
+          catchError(() => {
+            setSession(null);
+            return of(null);
+          }),
+          finalize(() => (refreshing = null)),
+          shareReplay({ bufferSize: 1, refCount: false }),
+        );
+        return refreshing;
       },
       /** F1.1-AC1: creates the account and its tenant, then the user is signed in. */
       register: signIn((c) => api.register(c)),
       login: signIn((c) => api.login(c)),
       logout(): void {
         if (store.session()) {
-          // Records the sign-out; the token is dropped either way.
+          // Revokes this device's session and clears the refresh cookie; the token is dropped either way.
           api.logout().subscribe({ error: () => undefined });
         }
         setSession(null);
@@ -121,6 +191,21 @@ export const AuthStore = signalStore(
       clearError(): void {
         patchState(store, { error: null });
       },
+      /** Picks up a session another tab stored or removed. */
+      syncFromStorage(): void {
+        patchState(store, { session: readSession() });
+      },
+    };
+  }),
+  withHooks((store) => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_STORAGE_KEY || event.key === null) {
+        store.syncFromStorage();
+      }
+    };
+    return {
+      onInit: () => globalThis.addEventListener?.('storage', onStorage),
+      onDestroy: () => globalThis.removeEventListener?.('storage', onStorage),
     };
   }),
 );

@@ -1,16 +1,25 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
+import { map } from 'rxjs';
 
 import { AuthStore } from './auth.store';
 
-/** F1.1-BR5: signed-out visitors are sent to sign in, then back to the page they asked for. */
+/**
+ * F1.1-BR5: signed-out visitors are sent to sign in, then back to the page they asked for. An expired session is
+ * refreshed first (F1.1-AC4), so a user who comes back within 7 days stays signed in.
+ */
 export const authGuard: CanActivateFn = (_route, state) => {
   const store = inject(AuthStore);
+  const router = inject(Router);
+  const toLogin = () => router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } });
+
   if (store.isSignedIn()) {
     return true;
   }
-  store.clearSession();
-  return inject(Router).createUrlTree(['/login'], { queryParams: { returnUrl: state.url } });
+  if (!store.hasSession()) {
+    return toLogin();
+  }
+  return store.refreshSession().pipe(map((session) => (session ? true : toLogin())));
 };
 
 /** Keeps a signed-in user off the sign-in and register pages. */

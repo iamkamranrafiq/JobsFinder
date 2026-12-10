@@ -30,12 +30,12 @@ public sealed class RegisterUserValidator : AbstractValidator<RegisterUserComman
 public sealed partial class RegisterUserHandler(
     IIdentityService identity,
     IBreachedPasswordList breachedPasswords,
-    IAccessTokenIssuer tokens,
+    AuthSessionIssuer sessions,
     IValidator<RegisterUserCommand> validator,
     TimeProvider timeProvider,
     ILogger<RegisterUserHandler> logger)
 {
-    public async Task<Result<AuthResultDto>> HandleAsync(RegisterUserCommand command, CancellationToken cancellationToken)
+    public async Task<Result<SignedInSession>> HandleAsync(RegisterUserCommand command, CancellationToken cancellationToken)
     {
         var validation = await validator.ValidateAsync(command, cancellationToken);
         if (!validation.IsValid)
@@ -59,8 +59,7 @@ public sealed partial class RegisterUserHandler(
         var user = created.Value!;
         LogRegistered(logger, user.Id, user.TenantId);
 
-        var token = tokens.Issue(user);
-        return new AuthResultDto(token.Value, token.ExpiresAt, user);
+        return await sessions.StartAsync(user, cancellationToken);
     }
 
     // Auth events (F1.5 turns these into audit rows). Ids only: the email is PII.

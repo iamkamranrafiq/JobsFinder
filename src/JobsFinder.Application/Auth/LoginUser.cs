@@ -22,11 +22,11 @@ public sealed class LoginUserValidator : AbstractValidator<LoginUserCommand>
 /// <summary>Signs an existing user in. Lockout after failed attempts is JF-23.</summary>
 public sealed partial class LoginUserHandler(
     IIdentityService identity,
-    IAccessTokenIssuer tokens,
+    AuthSessionIssuer sessions,
     IValidator<LoginUserCommand> validator,
     ILogger<LoginUserHandler> logger)
 {
-    public async Task<Result<AuthResultDto>> HandleAsync(LoginUserCommand command, CancellationToken cancellationToken)
+    public async Task<Result<SignedInSession>> HandleAsync(LoginUserCommand command, CancellationToken cancellationToken)
     {
         var validation = await validator.ValidateAsync(command, cancellationToken);
         if (!validation.IsValid)
@@ -41,9 +41,10 @@ public sealed partial class LoginUserHandler(
             return AuthErrors.InvalidCredentials;
         }
 
+        // Each sign-in starts its own session, so a second device does not end the first (F1.1 edge case).
+        var session = await sessions.StartAsync(user, cancellationToken);
         LogSignedIn(logger, user.Id, user.TenantId);
-        var token = tokens.Issue(user);
-        return new AuthResultDto(token.Value, token.ExpiresAt, user);
+        return session;
     }
 
     // Auth events (F1.5 turns these into audit rows). Ids only: the email is PII.

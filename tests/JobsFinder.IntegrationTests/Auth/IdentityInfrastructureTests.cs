@@ -52,18 +52,21 @@ public class IdentityInfrastructureTests
     }
 
     [Fact]
-    public void TokenIssuer_Token_Lives15MinutesAndCarriesTheTenant_F1_1_AC1()
+    public void TokenIssuer_Token_Lives15MinutesAndCarriesTheTenantAndSession_F1_1_AC1()
     {
         var now = new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
         var settings = JwtSettings.From(new JwtOptions { SigningKey = ApiFactory.TestSigningKey }, isDevelopment: false);
         var user = new AuthUserDto(Guid.NewGuid(), Guid.NewGuid(), "ada@example.com");
 
-        var token = new JwtAccessTokenIssuer(settings, new FixedTime(now)).Issue(user);
+        var sessionId = Guid.NewGuid();
+
+        var token = new JwtAccessTokenIssuer(settings, new FixedTime(now)).Issue(user, sessionId);
 
         Assert.Equal(now.AddMinutes(15), token.ExpiresAt);
         var jwt = new JsonWebToken(token.Value);
         Assert.Equal(user.Id.ToString(), jwt.Subject);
         Assert.Equal(user.TenantId.ToString(), jwt.GetClaim(AuthClaims.TenantId).Value);
+        Assert.Equal(sessionId.ToString(), jwt.GetClaim(AuthClaims.SessionId).Value);
         Assert.Equal("HS256", jwt.Alg);
     }
 

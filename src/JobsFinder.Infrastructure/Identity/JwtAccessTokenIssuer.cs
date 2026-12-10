@@ -4,12 +4,12 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace JobsFinder.Infrastructure.Identity;
 
-/// <summary>Signs HS256 access tokens carrying the user id, email and tenant id.</summary>
+/// <summary>Signs HS256 access tokens carrying the user id, email, tenant id and session id.</summary>
 internal sealed class JwtAccessTokenIssuer(JwtSettings settings, TimeProvider timeProvider) : IAccessTokenIssuer
 {
     private static readonly JsonWebTokenHandler Handler = new();
 
-    public AccessToken Issue(AuthUserDto user)
+    public AccessToken Issue(AuthUserDto user, Guid sessionId)
     {
         ArgumentNullException.ThrowIfNull(user);
 
@@ -30,6 +30,7 @@ internal sealed class JwtAccessTokenIssuer(JwtSettings settings, TimeProvider ti
                 [AuthClaims.UserId] = user.Id.ToString(),
                 [AuthClaims.Email] = user.Email,
                 [AuthClaims.TenantId] = user.TenantId.ToString(),
+                [AuthClaims.SessionId] = sessionId.ToString(),
                 [JwtRegisteredClaimNames.Jti] = Guid.NewGuid().ToString(),
             },
         });

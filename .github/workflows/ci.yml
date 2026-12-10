@@ -244,6 +244,9 @@ jobs:
     env:
       # The QA specs reach the database container by name: jobsfinder-db-1.
       COMPOSE_PROJECT_NAME: jobsfinder
+      # JF-22: the QA user's session is seeded without a refresh cookie (one cookie copied into every worker would
+      # look like refresh-token reuse and revoke it), so its access token must outlive the run. Product default: 15.
+      JF_ACCESS_TOKEN_MINUTES: "120"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

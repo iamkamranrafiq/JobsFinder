@@ -16,6 +16,13 @@ public static class AuthErrors
     public static readonly Error InvalidCredentials =
         Error.Unauthorized("auth_invalid_credentials", "The email or password is incorrect.");
 
+    /// <summary>
+    /// The refresh token is missing, unknown, expired, already used, or its session was revoked. One answer for
+    /// all of them, so a caller learns nothing about which (F1.1-AC4, F1.1-AC5).
+    /// </summary>
+    public static readonly Error SessionExpired =
+        Error.Unauthorized("auth_session_expired", "Your session has ended. Sign in again.");
+
     public static Error PasswordRejected(params string[] reasons) =>
         Error.Validation(new Dictionary<string, string[]> { [nameof(RegisterUserCommand.Password)] = reasons });
 }
