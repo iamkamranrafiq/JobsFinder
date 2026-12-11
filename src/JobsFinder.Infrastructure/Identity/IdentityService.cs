@@ -12,7 +12,8 @@ namespace JobsFinder.Infrastructure.Identity;
 internal sealed class IdentityService(
     UserManager<AppUser> users,
     IPasswordHasher<AppUser> passwordHasher,
-    AppDbContext db) : IIdentityService
+    AppDbContext db,
+    TimeProvider timeProvider) : IIdentityService
 {
     // Verified when the email is unknown or the account locked, so those cost as much time as a wrong password.
     private static readonly Lazy<string> TimingHash =
@@ -82,19 +83,67 @@ internal sealed class IdentityService(
         {
             if (user.AccessFailedCount > 0)
             {
-                await users.ResetAccessFailedCountAsync(user);
+                await ResetFailedCountAsync(user.Id, cancellationToken);
             }
 
             return CredentialCheck.Success(new AuthUserDto(user.Id, user.TenantId, user.Email!));
         }
 
-        // F1.1-BR3: counts the failure; the 5th in a row sets LockoutEnd = now + 15 min and resets the count. A lost
-        // concurrent update only under-counts (it never locks early), so the result is ignored.
-        await users.AccessFailedAsync(user);
-        return await users.IsLockedOutAsync(user)
-            ? CredentialCheck.LockedNow(user.Id, user.LockoutEnd)
-            : CredentialCheck.WrongPassword(user.Id, user.AccessFailedCount);
+        return await CountFailureAsync(user.Id, cancellationToken);
     }
+
+    /// <summary>
+    /// F1.1-BR3: counts a wrong password in one atomic UPDATE, so parallel attempts can never lose an increment
+    /// (UserManager.AccessFailedAsync is a read-modify-write). The attempt that brings the count to the limit sets
+    /// LockoutEnd = now + 15 min and resets the count, as Identity does. The WHERE clause skips an account that is
+    /// locked by then (PostgreSQL re-checks it after waiting on a concurrent update's row lock), so an attempt
+    /// while locked is refused, not counted, and never extends the lock (F1.1-AC3).
+    /// </summary>
+    private async Task<CredentialCheck> CountFailureAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var lockout = users.Options.Lockout;
+        var now = timeProvider.GetUtcNow();
+        var lockedUntil = now.Add(lockout.DefaultLockoutTimeSpan);
+        var maxAttempts = lockout.MaxFailedAccessAttempts;
+        var concurrencyStamp = Guid.NewGuid().ToString();
+
+        var rows = await db.Database.SqlQuery<FailedAttemptRow>($"""
+            UPDATE users
+            SET "AccessFailedCount" = CASE
+                    WHEN "LockoutEnabled" AND "AccessFailedCount" + 1 >= {maxAttempts} THEN 0
+                    ELSE "AccessFailedCount" + 1
+                END,
+                "LockoutEnd" = CASE
+                    WHEN "LockoutEnabled" AND "AccessFailedCount" + 1 >= {maxAttempts} THEN {lockedUntil}
+                    ELSE "LockoutEnd"
+                END,
+                "ConcurrencyStamp" = {concurrencyStamp}
+            WHERE "Id" = {userId}
+              AND NOT ("LockoutEnabled" AND "LockoutEnd" IS NOT NULL AND "LockoutEnd" > {now})
+            RETURNING "AccessFailedCount", "LockoutEnd"
+            """).ToListAsync(cancellationToken);
+
+        if (rows.Count == 0)
+        {
+            // A parallel attempt locked the account after our IsLockedOutAsync check: refused, not counted.
+            return CredentialCheck.StillLocked(userId);
+        }
+
+        var row = rows[0];
+        return row.LockoutEnd is { } end && end > now
+            ? CredentialCheck.LockedNow(userId, end)
+            : CredentialCheck.WrongPassword(userId, row.AccessFailedCount);
+    }
+
+    // F1.1-BR3: a right password ends the run of failures. Atomic too, so it cannot overwrite a parallel lock.
+    private Task<int> ResetFailedCountAsync(Guid userId, CancellationToken cancellationToken) =>
+        db.Users
+            .Where(u => u.Id == userId && u.AccessFailedCount > 0)
+            .ExecuteUpdateAsync(
+                u => u
+                    .SetProperty(x => x.AccessFailedCount, 0)
+                    .SetProperty(x => x.ConcurrencyStamp, Guid.NewGuid().ToString()),
+                cancellationToken);
 
     // Verifies a throwaway hash so that an unknown or locked account answers as slowly as a password check.
     private void SpendHashingTime(string password) =>
@@ -125,5 +174,13 @@ internal sealed class IdentityService(
                     : e.Description).ToArray());
 
         return Error.Validation(details);
+    }
+
+    // The row RETURNING gives back after a failed attempt is counted.
+    private sealed class FailedAttemptRow
+    {
+        public int AccessFailedCount { get; init; }
+
+        public DateTimeOffset? LockoutEnd { get; init; }
     }
 }

@@ -154,6 +154,49 @@ public class LockoutTests(ApiFactory factory)
     }
 
     [Fact]
+    public async Task Login_ParallelWrongPasswords_CountEveryAttempt_F1_1_BR3()
+    {
+        var (client, email, userId) = await RegisterAsync();
+
+        // One below the limit, all at once: the atomic increment must not lose any of them.
+        var responses = await Task.WhenAll(Enumerable.Range(0, AuthLimits.MaxFailedSignInAttempts - 1)
+            .Select(_ => LoginAsync(client, email, WrongPassword)));
+
+        foreach (var response in responses)
+        {
+            await AssertProblemAsync(response, "auth_invalid_credentials");
+        }
+
+        var (lockoutEnd, failedCount, _) = await LockStateAsync(userId);
+        Assert.Null(lockoutEnd);
+        Assert.Equal(AuthLimits.MaxFailedSignInAttempts - 1, failedCount);
+        await AssertProblemAsync(await LoginAsync(client, email, WrongPassword), "auth_locked_out");
+    }
+
+    [Fact]
+    public async Task Login_ManyParallelWrongPasswords_LockOnceAndRefuseTheRightPassword_F1_1_AC3()
+    {
+        var (client, email, userId) = await RegisterAsync();
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => LoginAsync(client, email, WrongPassword)));
+
+        var codes = new List<string?>();
+        foreach (var response in responses)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            codes.Add((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        }
+
+        // Exactly the first four are counted as wrong passwords; the fifth locks, the rest are refused uncounted.
+        Assert.Equal(AuthLimits.MaxFailedSignInAttempts - 1, codes.Count(c => c == "auth_invalid_credentials"));
+        var (lockoutEnd, failedCount, _) = await LockStateAsync(userId);
+        Assert.NotNull(lockoutEnd);
+        Assert.InRange(lockoutEnd.Value, DateTimeOffset.UtcNow.AddMinutes(14), DateTimeOffset.UtcNow.AddMinutes(16));
+        Assert.Equal(0, failedCount);
+        await AssertProblemAsync(await LoginAsync(client, email, GoodPassword), "auth_locked_out");
+    }
+
+    [Fact]
     public async Task Login_UnknownEmail_NeverReportsLockout_F1_1_AC3()
     {
         using var client = Anonymous();
