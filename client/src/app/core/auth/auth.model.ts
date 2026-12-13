@@ -16,6 +16,26 @@ export interface AuthResult {
   user: AuthUser;
 }
 
+/**
+ * Mirrors MfaChallengeDto: POST /api/auth/login answers 202 with this when the account has MFA on (F1.1-AC6).
+ * The token goes back to POST /api/auth/mfa/verify with a TOTP code; no session exists until then.
+ */
+export interface MfaChallenge {
+  mfaToken: string;
+  /** ISO 8601; after this the user has to enter the password again. */
+  expiresAt: string;
+}
+
+/** What POST /api/auth/login returns: a session (200), or a challenge for the TOTP code (202, F1.1-AC6). */
+export type LoginResponse = AuthResult | MfaChallenge;
+
+export function isMfaChallenge(response: LoginResponse): response is MfaChallenge {
+  return 'mfaToken' in response && typeof response.mfaToken === 'string';
+}
+
+/** A TOTP code has 6 digits (AuthLimits.TotpDigits). */
+export const TOTP_CODE_LENGTH = 6;
+
 /** Body of POST /api/auth/register and /api/auth/login. */
 export interface Credentials {
   email: string;

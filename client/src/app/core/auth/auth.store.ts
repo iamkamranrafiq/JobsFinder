@@ -12,6 +12,7 @@ import {
 } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import {
+  EMPTY,
   Observable,
   catchError,
   defer,
@@ -28,12 +29,41 @@ import {
 
 import { ProblemDetails, toErrorMessage } from '../http/problem-details';
 import { AuthApi } from './auth.api';
-import { AuthResult, Credentials, SESSION_STORAGE_KEY } from './auth.model';
+import {
+  AuthResult,
+  Credentials,
+  LoginResponse,
+  MfaChallenge,
+  SESSION_STORAGE_KEY,
+  isMfaChallenge,
+} from './auth.model';
 
 interface AuthState {
   session: AuthResult | null;
+  /**
+   * F1.1-AC6: the password was right and a TOTP code is needed. Kept in memory only: a reload goes back to the
+   * password step.
+   */
+  mfaChallenge: MfaChallenge | null;
   pending: boolean;
   error: string | null;
+}
+
+/** A TOTP code for the pending MFA sign-in, plus where to go afterwards. */
+export interface MfaCodeRequest {
+  code: string;
+  returnUrl?: string | null;
+}
+
+export const MFA_CHALLENGE_EXPIRED_MESSAGE = 'Your sign-in attempt expired. Sign in again.';
+
+/** Errors after which the challenge is useless, so the user starts again with the password. */
+const CHALLENGE_ENDING_CODES = ['auth_mfa_challenge_expired', 'auth_locked_out'];
+
+function endsChallenge(error: unknown): boolean {
+  const code =
+    error instanceof HttpErrorResponse ? (error.error as ProblemDetails | null)?.code : undefined;
+  return !!code && CHALLENGE_ENDING_CODES.includes(code);
 }
 
 /** A sign-in request plus where to go afterwards. */
@@ -113,7 +143,12 @@ export function toAuthErrorMessage(error: unknown): string {
  */
 export const AuthStore = signalStore(
   { providedIn: 'root' },
-  withState<AuthState>(() => ({ session: readSession(), pending: false, error: null })),
+  withState<AuthState>(() => ({
+    session: readSession(),
+    mfaChallenge: null,
+    pending: false,
+    error: null,
+  })),
   withComputed(({ session }) => ({
     user: computed(() => session()?.user ?? null),
     accessToken: computed(() => session()?.accessToken ?? null),
@@ -127,15 +162,20 @@ export const AuthStore = signalStore(
     // One refresh at a time in this tab; concurrent callers share it.
     let refreshing: Observable<AuthResult | null> | null = null;
 
-    const signIn = (call: (credentials: Credentials) => Observable<AuthResult>) =>
+    const signIn = (call: (credentials: Credentials) => Observable<LoginResponse>) =>
       rxMethod<SignInRequest>(
         pipe(
-          tap(() => patchState(store, { pending: true, error: null })),
+          tap(() => patchState(store, { pending: true, error: null, mfaChallenge: null })),
           switchMap(({ returnUrl, ...credentials }) =>
             call(credentials).pipe(
               tapResponse({
-                next: (session) => {
-                  setSession(session);
+                next: (response) => {
+                  // F1.1-AC6: MFA is on, so the password only earned a challenge; the code step follows.
+                  if (isMfaChallenge(response)) {
+                    patchState(store, { mfaChallenge: response });
+                    return;
+                  }
+                  setSession(response);
                   void router.navigateByUrl(safeReturnUrl(returnUrl));
                 },
                 error: (err) => patchState(store, { error: toAuthErrorMessage(err) }),
@@ -187,12 +227,49 @@ export const AuthStore = signalStore(
       /** F1.1-AC1: creates the account and its tenant, then the user is signed in. */
       register: signIn((c) => api.register(c)),
       login: signIn((c) => api.login(c)),
+      /**
+       * F1.1-AC6: sends the TOTP code for the pending challenge; on success the user is signed in. An expired
+       * challenge or a lockout ends it, so the password form shows again with the reason.
+       */
+      verifyMfa: rxMethod<MfaCodeRequest>(
+        pipe(
+          tap(() => patchState(store, { pending: true, error: null })),
+          switchMap(({ code, returnUrl }) => {
+            const challenge = store.mfaChallenge();
+            if (!challenge) {
+              patchState(store, { pending: false, error: MFA_CHALLENGE_EXPIRED_MESSAGE });
+              return EMPTY;
+            }
+            return api.verifyMfa(challenge.mfaToken, code).pipe(
+              tapResponse({
+                next: (session) => {
+                  patchState(store, { mfaChallenge: null });
+                  setSession(session);
+                  void router.navigateByUrl(safeReturnUrl(returnUrl));
+                },
+                error: (err) => {
+                  if (endsChallenge(err)) {
+                    patchState(store, { mfaChallenge: null });
+                  }
+                  patchState(store, { error: toAuthErrorMessage(err) });
+                },
+                finalize: () => patchState(store, { pending: false }),
+              }),
+            );
+          }),
+        ),
+      ),
+      /** Leaves the code step and goes back to the password form. */
+      cancelMfa(): void {
+        patchState(store, { mfaChallenge: null, error: null });
+      },
       logout(): void {
         if (store.session()) {
           // Revokes this device's session and clears the refresh cookie; the token is dropped either way.
           api.logout().subscribe({ error: () => undefined });
         }
         setSession(null);
+        patchState(store, { mfaChallenge: null });
         void router.navigateByUrl('/login');
       },
       /** Forgets a session the API no longer accepts (expired or revoked). */

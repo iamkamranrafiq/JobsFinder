@@ -26,6 +26,7 @@ public partial class ProtectedEndpointsTests(ApiFactory factory)
         "POST /api/auth/login",
         "POST /api/auth/refresh", // JF-22: the refresh cookie, not a bearer token, authenticates it.
         "POST /api/auth/logout", // JF-22: also works by refresh cookie once the access token has expired; 401 with neither.
+        "POST /api/auth/mfa/verify", // JF-24: the code step of an MFA sign-in; the signed challenge authenticates it.
         "GET /openapi/{documentName}.json",
     ];
 

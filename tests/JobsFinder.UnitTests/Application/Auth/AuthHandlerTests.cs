@@ -27,8 +27,10 @@ public class AuthHandlerTests
         new FixedTimeProvider(Now),
         NullLogger<RegisterUserHandler>.Instance);
 
+    private readonly FakeMfaChallengeTokens _challenges = new(new FixedTimeProvider(Now));
+
     private LoginUserHandler CreateLogin() =>
-        new(_identity, Issuer(), new LoginUserValidator(), NullLogger<LoginUserHandler>.Instance);
+        new(_identity, Issuer(), _challenges, new LoginUserValidator(), NullLogger<LoginUserHandler>.Instance);
 
     [Fact]
     public async Task Register_ValidDetails_CreatesTenantAndUserAndSignsIn_F1_1_AC1()
@@ -131,9 +133,28 @@ public class AuthHandlerTests
 
         var result = await CreateLogin().HandleAsync(new LoginUserCommand("ada@example.com", "correct horse battery"), CancellationToken.None);
 
-        Assert.Equal(user, result.Value!.Body.User);
-        Assert.Equal($"token-for-{user.Id}-1", result.Value.Body.AccessToken);
+        Assert.Null(result.Value!.Challenge);
+        Assert.Equal(user, result.Value.Session!.Body.User);
+        Assert.Equal($"token-for-{user.Id}-1", result.Value.Session.Body.AccessToken);
         Assert.Single(_sessions.Sessions);
+    }
+
+    [Fact]
+    public async Task Login_MfaEnabled_IssuesChallengeAndStartsNoSession_F1_1_AC6()
+    {
+        var user = new AuthUserDto(Guid.NewGuid(), Guid.NewGuid(), "ada@example.com");
+        _identity.Next = CredentialCheck.NeedsMfa(user, "stamp-1");
+
+        var result = await CreateLogin().HandleAsync(new LoginUserCommand("ada@example.com", "correct horse battery"), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Value!.Session);
+        var challenge = result.Value.Challenge!;
+        Assert.Equal(Now.AddMinutes(AuthLimits.MfaChallengeMinutes), challenge.ExpiresAt);
+        Assert.Equal(new MfaChallengeClaims(user.Id, "stamp-1"), _challenges.Issued[challenge.MfaToken]);
+        Assert.Equal(0, _tokens.IssuedCount);
+        Assert.Empty(_sessions.Sessions);
+        Assert.Empty(_sessions.Tokens);
     }
 
     [Fact]

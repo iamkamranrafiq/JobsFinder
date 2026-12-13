@@ -29,5 +29,10 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadChildren: () => import('./features/cycles/cycles.routes').then((m) => m.CYCLES_ROUTES),
   },
+  {
+    path: 'account',
+    canActivate: [authGuard],
+    loadChildren: () => import('./features/account/account.routes').then((m) => m.ACCOUNT_ROUTES),
+  },
   { path: '**', redirectTo: 'jobs' },
 ];

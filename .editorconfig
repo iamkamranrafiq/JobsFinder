@@ -64,3 +64,8 @@ dotnet_naming_rule.async_methods_end_in_async.severity = none
 # EF Core migrations are generated; don't enforce style on them.
 [**/Migrations/*.cs]
 generated_code = true
+
+# F1.1-AC6: RFC 6238 TOTP is defined over HMAC-SHA1, and authenticator apps use it by default. HMAC-SHA1 is not
+# affected by SHA-1 collision attacks; CA5350 is only relaxed for this one file.
+[src/JobsFinder.Infrastructure/Identity/Totp.cs]
+dotnet_diagnostic.CA5350.severity = none

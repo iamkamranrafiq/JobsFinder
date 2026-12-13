@@ -1,5 +1,7 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Auth;
+using System.Security.Cryptography;
+using System.Text;
 using JobsFinder.Application.Common;
 using JobsFinder.Domain.Tenants;
 using JobsFinder.Infrastructure.Persistence;
@@ -8,13 +10,23 @@ using Microsoft.EntityFrameworkCore;
 
 namespace JobsFinder.Infrastructure.Identity;
 
-/// <summary>Accounts through ASP.NET Core Identity; passwords are hashed with its PBKDF2 hasher (F1.1-BR1).</summary>
+/// <summary>
+/// Accounts through ASP.NET Core Identity; passwords are hashed with its PBKDF2 hasher (F1.1-BR1). TOTP MFA
+/// (F1.1-AC6) uses Identity's authenticator key store and <c>TwoFactorEnabled</c> flag, with codes checked by
+/// <see cref="Totp"/>. The key is stored as Identity stores it (plain base32 in <c>user_tokens</c>) until the
+/// credential vault (F1.6, JF-39) can encrypt it.
+/// </summary>
 internal sealed class IdentityService(
     UserManager<AppUser> users,
     IPasswordHasher<AppUser> passwordHasher,
     AppDbContext db,
-    TimeProvider timeProvider) : IIdentityService
+    TimeProvider timeProvider) : IIdentityService, IMfaService
 {
+    // Identity's own names for the authenticator key token (UserStoreBase keeps them internal).
+    private const string AuthenticatorKeyProvider = "[AspNetUserStore]";
+    private const string AuthenticatorKeyName = "AuthenticatorKey";
+    private const string AuthenticatorIssuer = "JobsFinder";
+
     // Verified when the email is unknown or the account locked, so those cost as much time as a wrong password.
     private static readonly Lazy<string> TimingHash =
         new(() => new PasswordHasher<AppUser>().HashPassword(new AppUser(), Guid.NewGuid().ToString()));
@@ -81,15 +93,202 @@ internal sealed class IdentityService(
 
         if (await users.CheckPasswordAsync(user, password))
         {
+            // F1.1-AC6: with MFA on, the right password is only half a sign-in. The failed count is reset by the code
+            // step, so "right password, then wrong codes" can never escape the lockout (BR3).
+            if (user.TwoFactorEnabled)
+            {
+                return CredentialCheck.NeedsMfa(ToDto(user), MfaStamp(user));
+            }
+
             if (user.AccessFailedCount > 0)
             {
                 await ResetFailedCountAsync(user.Id, cancellationToken);
             }
 
-            return CredentialCheck.Success(new AuthUserDto(user.Id, user.TenantId, user.Email!));
+            return CredentialCheck.Success(ToDto(user));
         }
 
         return await CountFailureAsync(user.Id, cancellationToken);
+    }
+
+    public async Task<bool?> IsEnabledAsync(Guid userId, CancellationToken cancellationToken) =>
+        await db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => (bool?)u.TwoFactorEnabled)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<Result<MfaSetupDto>> BeginSetupAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null)
+        {
+            return AuthErrors.SessionExpired;
+        }
+
+        if (user.TwoFactorEnabled)
+        {
+            return AuthErrors.MfaAlreadyEnabled;
+        }
+
+        // A new 160-bit key each time, so a key shown in an abandoned setup is never the one that gets turned on.
+        var reset = await users.ResetAuthenticatorKeyAsync(user);
+        if (!reset.Succeeded)
+        {
+            throw new InvalidOperationException($"Could not store a new authenticator key: {string.Join(", ", reset.Errors.Select(e => e.Code))}");
+        }
+
+        var key = await users.GetAuthenticatorKeyAsync(user)
+            ?? throw new InvalidOperationException("The authenticator key was not stored.");
+        return new MfaSetupDto(key, AuthenticatorUri(user.Email!, key));
+    }
+
+    public async Task<Result<MfaStatusDto>> EnableAsync(Guid userId, string code, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null)
+        {
+            return AuthErrors.SessionExpired;
+        }
+
+        if (user.TwoFactorEnabled)
+        {
+            return AuthErrors.MfaAlreadyEnabled;
+        }
+
+        var key = await users.GetAuthenticatorKeyAsync(user);
+        if (string.IsNullOrEmpty(key))
+        {
+            return AuthErrors.MfaSetupRequired;
+        }
+
+        if (!await TryUseCodeAsync(user.Id, key, code, cancellationToken))
+        {
+            return AuthErrors.MfaCodeRejected;
+        }
+
+        // Also changes the security stamp, which ends any MFA challenge issued before (none can exist while MFA is off).
+        EnsureSucceeded(await users.SetTwoFactorEnabledAsync(user, true));
+        return new MfaStatusDto(true);
+    }
+
+    public async Task<Result<MfaStatusDto>> DisableAsync(Guid userId, string code, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null)
+        {
+            return AuthErrors.SessionExpired;
+        }
+
+        var key = await users.GetAuthenticatorKeyAsync(user);
+        if (!user.TwoFactorEnabled || string.IsNullOrEmpty(key))
+        {
+            return AuthErrors.MfaNotEnabled;
+        }
+
+        if (!await TryUseCodeAsync(user.Id, key, code, cancellationToken))
+        {
+            return AuthErrors.MfaCodeRejected;
+        }
+
+        // Turning it off changes the security stamp, so a challenge from an earlier password step stops working.
+        // The last used time step is kept: time only moves forward, so it can never block a later code.
+        EnsureSucceeded(await users.SetTwoFactorEnabledAsync(user, false));
+        EnsureSucceeded(await users.RemoveAuthenticationTokenAsync(user, AuthenticatorKeyProvider, AuthenticatorKeyName));
+        return new MfaStatusDto(false);
+    }
+
+    public async Task<CredentialCheck> CheckSignInCodeAsync(Guid userId, string mfaStamp, string code, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null || !user.TwoFactorEnabled || !FixedTimeEquals(MfaStamp(user), mfaStamp))
+        {
+            return CredentialCheck.ChallengeExpired();
+        }
+
+        // F1.1-AC3: a locked account is refused without checking the code, and the attempt is not counted.
+        if (await users.IsLockedOutAsync(user))
+        {
+            return CredentialCheck.StillLocked(user.Id);
+        }
+
+        var key = await users.GetAuthenticatorKeyAsync(user);
+        if (string.IsNullOrEmpty(key))
+        {
+            return CredentialCheck.ChallengeExpired();
+        }
+
+        var step = Totp.Verify(Totp.DecodeKey(key), code, timeProvider.GetUtcNow());
+        if (step is null)
+        {
+            return await CountFailureAsync(user.Id, cancellationToken);
+        }
+
+        // One atomic UPDATE: the step must be newer than the last one used (a replayed code, or two requests racing
+        // with the same code, update nothing), the account must not have been locked meanwhile, and the sign-in is
+        // complete, so the failed count goes back to 0 (BR3).
+        var now = timeProvider.GetUtcNow();
+        var accepted = await db.Users
+            .Where(u => u.Id == user.Id
+                && (u.MfaLastTimeStep == null || u.MfaLastTimeStep < step)
+                && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd > now))
+            .ExecuteUpdateAsync(
+                u => u
+                    .SetProperty(x => x.MfaLastTimeStep, step)
+                    .SetProperty(x => x.AccessFailedCount, 0)
+                    .SetProperty(x => x.ConcurrencyStamp, Guid.NewGuid().ToString()),
+                cancellationToken);
+
+        // A replayed code counts as a wrong one.
+        return accepted == 1
+            ? CredentialCheck.Success(ToDto(user))
+            : await CountFailureAsync(user.Id, cancellationToken);
+    }
+
+    /// <summary>
+    /// F1.1-AC6: checks a code when turning MFA on or off, and uses up its time step (same replay rule as sign-in).
+    /// Not counted toward lockout: the caller is already signed in, and the auth rate limit caps guessing (BR4).
+    /// </summary>
+    private async Task<bool> TryUseCodeAsync(Guid userId, string key, string code, CancellationToken cancellationToken)
+    {
+        var step = Totp.Verify(Totp.DecodeKey(key), code, timeProvider.GetUtcNow());
+        if (step is null)
+        {
+            return false;
+        }
+
+        var updated = await db.Users
+            .Where(u => u.Id == userId && (u.MfaLastTimeStep == null || u.MfaLastTimeStep < step))
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.MfaLastTimeStep, step), cancellationToken);
+        return updated == 1;
+    }
+
+    /// <summary>
+    /// A fingerprint of the account's security stamp, which Identity changes whenever MFA is turned on or off or the key
+    /// is reset. A challenge carries it, so a challenge from before such a change is refused.
+    /// </summary>
+    private static string MfaStamp(AppUser user) =>
+        Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(user.SecurityStamp ?? string.Empty)));
+
+    private static bool FixedTimeEquals(string a, string b) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
+
+    private static string AuthenticatorUri(string email, string key) =>
+        $"otpauth://totp/{Uri.EscapeDataString(AuthenticatorIssuer)}:{Uri.EscapeDataString(email)}"
+        + $"?secret={key}&issuer={Uri.EscapeDataString(AuthenticatorIssuer)}&algorithm=SHA1"
+        + $"&digits={AuthLimits.TotpDigits}&period={AuthLimits.TotpPeriodSeconds}";
+
+    private static AuthUserDto ToDto(AppUser user) => new(user.Id, user.TenantId, user.Email!);
+
+    private static void EnsureSucceeded(IdentityResult result)
+    {
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException($"Identity update failed: {string.Join(", ", result.Errors.Select(e => e.Code))}");
+        }
     }
 
     /// <summary>

@@ -1,0 +1,44 @@
+<form [formGroup]="form" (ngSubmit)="onSubmit()" novalidate data-testid="totp-code-form">
+  <div class="form-grid">
+    <mat-form-field appearance="outline" class="wide" subscriptSizing="dynamic">
+      <mat-label>Verification code</mat-label>
+      <input
+        matInput
+        type="text"
+        formControlName="code"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength="9"
+        aria-describedby="totp-code-hint"
+        required
+      />
+      <mat-hint id="totp-code-hint"
+        >The {{ codeLength }}-digit code from your authenticator app.</mat-hint
+      >
+      @if (form.controls.code.hasError('required')) {
+        <mat-error>Enter the code.</mat-error>
+      } @else if (form.controls.code.hasError('format')) {
+        <mat-error>The code has {{ codeLength }} digits.</mat-error>
+      }
+    </mat-form-field>
+  </div>
+
+  @if (error(); as message) {
+    <p role="alert" class="inline-alert inline-alert--error" data-testid="totp-error">
+      {{ message }}
+    </p>
+  }
+
+  @if (pending()) {
+    <mat-progress-bar mode="indeterminate" [attr.aria-label]="pendingLabel()" />
+  }
+
+  <div class="actions">
+    <button mat-flat-button type="submit" [disabled]="pending()">{{ submitLabel() }}</button>
+    @if (cancelLabel(); as label) {
+      <button mat-button type="button" [disabled]="pending()" (click)="cancelled.emit()">
+        {{ label }}
+      </button>
+    }
+  </div>
+</form>

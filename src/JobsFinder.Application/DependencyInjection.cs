@@ -42,9 +42,10 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// Register, sign in, refresh and sign out (F1.1). Separate from <see cref="AddApplication"/> because they need an
-    /// <see cref="IIdentityService"/>, an <see cref="IAccessTokenIssuer"/>, an <see cref="IAuthSessionRepository"/>
-    /// and <see cref="AuthSessionSettings"/>, which only the API host registers.
+    /// Register, sign in, refresh, sign out and MFA (F1.1). Separate from <see cref="AddApplication"/> because they need
+    /// an <see cref="IIdentityService"/>, an <see cref="IMfaService"/>, an <see cref="IAccessTokenIssuer"/>, an
+    /// <see cref="IMfaChallengeTokens"/>, an <see cref="IAuthSessionRepository"/> and <see cref="AuthSessionSettings"/>,
+    /// which only the API host registers.
     /// </summary>
     public static IServiceCollection AddAccountHandlers(this IServiceCollection services)
     {
@@ -54,6 +55,11 @@ public static class DependencyInjection
         services.AddScoped<RefreshSessionHandler>();
         services.AddScoped<LogoutUserHandler>();
         services.AddScoped<IsSessionActiveHandler>();
+        services.AddScoped<VerifyMfaSignInHandler>();
+        services.AddScoped<GetMfaStatusHandler>();
+        services.AddScoped<BeginMfaSetupHandler>();
+        services.AddScoped<EnableMfaHandler>();
+        services.AddScoped<DisableMfaHandler>();
 
         return services;
     }

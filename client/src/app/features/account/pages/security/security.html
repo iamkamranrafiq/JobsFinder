@@ -1,0 +1,95 @@
+<div class="security-page">
+  <h1>Security</h1>
+
+  <mat-card appearance="outlined" data-testid="mfa-card">
+    <mat-card-header>
+      <mat-card-title>Two-factor authentication</mat-card-title>
+    </mat-card-header>
+    <mat-card-content>
+      @if (store.message(); as message) {
+        <p role="status" class="inline-alert inline-alert--success" data-testid="mfa-message">
+          {{ message }}
+        </p>
+      }
+
+      @if (!store.loaded()) {
+        @if (store.busy()) {
+          <mat-progress-bar mode="indeterminate" aria-label="Loading your security settings" />
+        }
+        @if (store.error(); as error) {
+          <p role="alert" class="inline-alert inline-alert--error">{{ error }}</p>
+        }
+      } @else if (store.enabled()) {
+        <p data-testid="mfa-status">
+          <strong>On.</strong> Signing in asks for a code from your authenticator app.
+        </p>
+        @if (store.disabling()) {
+          <p>Enter a current code to turn two-factor authentication off.</p>
+          <app-totp-code-form
+            submitLabel="Turn off"
+            cancelLabel="Cancel"
+            [pending]="store.busy()"
+            [error]="store.error()"
+            (submitted)="store.disable($event)"
+            (cancelled)="store.cancel()"
+          />
+        } @else {
+          <div class="actions">
+            <button mat-stroked-button type="button" (click)="store.startDisable()">
+              Turn off
+            </button>
+          </div>
+        }
+      } @else if (store.setup(); as setup) {
+        <ol class="steps">
+          <li>
+            <p>Scan this QR code with an authenticator app.</p>
+            <app-mfa-qr-code [uri]="setup.authenticatorUri" />
+          </li>
+          <li>
+            <p>Or enter this key in the app:</p>
+            <code class="shared-key" data-testid="mfa-shared-key">{{
+              formatSharedKey(setup.sharedKey)
+            }}</code>
+          </li>
+          <li>
+            <p>Enter the code the app shows to turn two-factor authentication on.</p>
+            <app-totp-code-form
+              submitLabel="Turn on"
+              cancelLabel="Cancel"
+              [pending]="store.busy()"
+              [error]="store.error()"
+              (submitted)="store.enable($event)"
+              (cancelled)="store.cancel()"
+            />
+          </li>
+        </ol>
+        <p class="muted" data-testid="mfa-warning">
+          Keep your authenticator app safe. There are no recovery codes yet: if you lose the app, you
+          will not be able to sign in.
+        </p>
+      } @else {
+        <p data-testid="mfa-status">
+          <strong>Off.</strong> Add a second step to signing in: a code from an authenticator app on
+          your phone.
+        </p>
+        @if (store.error(); as error) {
+          <p role="alert" class="inline-alert inline-alert--error">{{ error }}</p>
+        }
+        @if (store.busy()) {
+          <mat-progress-bar mode="indeterminate" aria-label="Preparing the setup" />
+        }
+        <div class="actions">
+          <button
+            mat-flat-button
+            type="button"
+            [disabled]="store.busy()"
+            (click)="store.startSetup()"
+          >
+            Set up
+          </button>
+        </div>
+      }
+    </mat-card-content>
+  </mat-card>
+</div>

@@ -26,13 +26,68 @@ internal static class AuthEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         // F1.1-AC3: 401 auth_invalid_credentials, or auth_locked_out after 5 wrong passwords in a row.
+        // F1.1-AC6: with MFA on, the right password gets 202 and a challenge instead of a session (no refresh cookie).
         group.MapPost("/login", async (LoginUserCommand command, LoginUserHandler handler, HttpContext http, CancellationToken ct) =>
-                (await handler.HandleAsync(command, ct)).ToHttpResult(session => SignedIn(http, session, StatusCodes.Status200OK)))
+                (await handler.HandleAsync(command, ct)).ToHttpResult(outcome => outcome.Session is { } session
+                    ? SignedIn(http, session, StatusCodes.Status200OK)
+                    : MfaRequired(http, outcome.Challenge!)))
             .AllowAnonymous()
             .WithName("Login")
             .Produces<AuthResultDto>()
+            .Produces<MfaChallengeDto>(StatusCodes.Status202Accepted)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status401Unauthorized);
+
+        // F1.1-AC6: the code step of an MFA sign-in. 401 auth_mfa_invalid_code, auth_mfa_challenge_expired or
+        // auth_locked_out (wrong codes count toward lockout, BR3).
+        group.MapPost("/mfa/verify", async (VerifyMfaSignInCommand command, VerifyMfaSignInHandler handler, HttpContext http, CancellationToken ct) =>
+                (await handler.HandleAsync(command, ct)).ToHttpResult(session => SignedIn(http, session, StatusCodes.Status200OK)))
+            .AllowAnonymous()
+            .WithName("VerifyMfaSignIn")
+            .Produces<AuthResultDto>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
+
+        // F1.1-AC6: MFA settings for the signed-in user (fallback policy: a valid access token is required).
+        group.MapGet("/mfa", async (ClaimsPrincipal user, GetMfaStatusHandler handler, HttpContext http, CancellationToken ct) =>
+                CurrentUserId(user) is { } userId
+                    ? (await handler.HandleAsync(userId, ct)).ToHttpResult(Results.Ok)
+                    : AuthProblemDetails.Unauthenticated(http))
+            .WithName("GetMfaStatus")
+            .Produces<MfaStatusDto>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
+
+        group.MapPost("/mfa/setup", async (ClaimsPrincipal user, BeginMfaSetupHandler handler, HttpContext http, CancellationToken ct) =>
+            {
+                // The response carries the new key: never cache it.
+                http.Response.Headers.CacheControl = "no-store";
+                return CurrentUserId(user) is { } userId
+                    ? (await handler.HandleAsync(userId, ct)).ToHttpResult(Results.Ok)
+                    : AuthProblemDetails.Unauthenticated(http);
+            })
+            .WithName("BeginMfaSetup")
+            .Produces<MfaSetupDto>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapPost("/mfa/enable", async (MfaCodeCommand command, ClaimsPrincipal user, EnableMfaHandler handler, HttpContext http, CancellationToken ct) =>
+                CurrentUserId(user) is { } userId
+                    ? (await handler.HandleAsync(userId, command, ct)).ToHttpResult(Results.Ok)
+                    : AuthProblemDetails.Unauthenticated(http))
+            .WithName("EnableMfa")
+            .Produces<MfaStatusDto>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapPost("/mfa/disable", async (MfaCodeCommand command, ClaimsPrincipal user, DisableMfaHandler handler, HttpContext http, CancellationToken ct) =>
+                CurrentUserId(user) is { } userId
+                    ? (await handler.HandleAsync(userId, command, ct)).ToHttpResult(Results.Ok)
+                    : AuthProblemDetails.Unauthenticated(http))
+            .WithName("DisableMfa")
+            .Produces<MfaStatusDto>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         // F1.1-AC4 / AC5: the refresh token comes from the cookie only, so an expired access token does not matter.
         group.MapPost("/refresh", async (RefreshSessionHandler handler, HttpContext http, CancellationToken ct) =>
@@ -92,6 +147,16 @@ internal static class AuthEndpoints
 
         return app;
     }
+
+    // F1.1-AC6: no session yet, so no refresh cookie; the challenge must not be cached either.
+    private static IResult MfaRequired(HttpContext http, MfaChallengeDto challenge)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        return Results.Json(challenge, statusCode: StatusCodes.Status202Accepted);
+    }
+
+    private static Guid? CurrentUserId(ClaimsPrincipal user) =>
+        Guid.TryParse(user.FindFirstValue(AuthClaims.UserId), out var id) ? id : null;
 
     // The access token goes in the body and the refresh token in the httpOnly cookie; neither may be cached.
     private static IResult SignedIn(HttpContext http, SignedInSession session, int statusCode)
