@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Cycles;
+using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Applying;
 using JobsFinder.IntegrationTests.Tenancy;
 using JobsFinder.Worker;
@@ -53,6 +54,45 @@ public sealed class CycleTenancyTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.NotFound, (await b.Client.GetAsync($"/api/cycles/{aCycle}")).StatusCode);
     }
 
+    [Fact]
+    [Trait("REQ", "F1.2-BR1")]
+    public async Task CycleWorker_StoppedDuringRun_RecordsFailureUnderTheCyclesOwnTenant_F1_2_BR1()
+    {
+        // The worker host as production composes it: the real explicit tenant context, no test fallback to TestUser.
+        // The interrupted outcome is only stored if the failure-recording scope also runs for the cycle's tenant;
+        // without it the cycle is invisible there and would stay Running.
+        using var a = await TenancySupport.RegisterAsync(factory);
+        await TenancySupport.UploadCvAsync(a.Client);
+        var postingId = await TenancySupport.SeedPostingAsync(factory, FixtureSite.Host + "/hang");
+        var cycleId = await RunAsync(a.Client, postingId);
+
+        await using (var worker = await WorkerHost.StartAsync(factory, Worker))
+        {
+            await WaitUntilAsync(a.Client, cycleId, c => c is { Status: CycleStatus.Running, Stage: CycleStage.Apply });
+        }
+
+        await using var db = TenancySupport.Db(factory, a.TenantId);
+        var stored = await db.Cycles.AsNoTracking().SingleAsync(c => c.Id == cycleId);
+        Assert.Equal((CycleStatus.Failed, (CycleReason?)CycleReason.Interrupted), (stored.Status, stored.Reason));
+        Assert.Equal(a.TenantId, stored.TenantId);
+    }
+
+    private static async Task<CycleDto> WaitUntilAsync(HttpClient client, Guid id, Func<CycleDto, bool> condition)
+    {
+        var started = TimeProvider.System.GetTimestamp();
+        while (true)
+        {
+            var cycle = await CycleSupport.GetAsync(client, id);
+            if (condition(cycle))
+            {
+                return cycle;
+            }
+
+            Assert.True(TimeProvider.System.GetElapsedTime(started) < ThreeMinutes, $"Cycle is {cycle.Status} at {cycle.Stage}.");
+            await Task.Delay(100);
+        }
+    }
+
     private static async Task<Guid> RunAsync(HttpClient client, Guid postingId)
     {
         using var response = await CycleSupport.RunAsync(client, postingId);
@@ -63,6 +103,6 @@ public sealed class CycleTenancyTests(ApiFactory factory)
     private async Task<Guid> ScreenshotIdAsync(Guid runId)
     {
         await using var db = TenancySupport.Db(factory, null);
-        return await db.ApplyScreenshots.IgnoreQueryFilters().Where(s => s.ApplyRunId == runId).Select(s => s.Id).FirstAsync();
+        return await db.ApplyScreenshots.IgnoreQueryFilters([AppDbContext.TenantFilter]).Where(s => s.ApplyRunId == runId).Select(s => s.Id).FirstAsync();
     }
 }

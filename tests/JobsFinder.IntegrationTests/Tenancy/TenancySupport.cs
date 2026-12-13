@@ -122,13 +122,15 @@ internal static class TenancySupport
         return (await response.Content.ReadFromJsonAsync<CvDto>(CycleSupport.Json))!;
     }
 
-    /// <summary>A shared posting (F1.2-BR2) that points away from Greenhouse, so a worker fails its cycles at once.</summary>
-    public static async Task<Guid> SeedPostingAsync(ApiFactory factory)
+    /// <summary>
+    /// A shared posting (F1.2-BR2). By default it points away from Greenhouse, so a worker fails its cycles at once.
+    /// </summary>
+    public static async Task<Guid> SeedPostingAsync(ApiFactory factory, string? applyUrl = null)
     {
         await using var db = Db(factory, null);
         var key = Guid.NewGuid().ToString("N");
         var posting = JobPosting.Create(
-            "test", key, "Acme", $"Engineer {key}", null, false, $"Description {key}", $"https://example.com/jobs/{key}", null, DateTimeOffset.UtcNow);
+            "test", key, "Acme", $"Engineer {key}", null, false, $"Description {key}", applyUrl ?? $"https://example.com/jobs/{key}", null, DateTimeOffset.UtcNow);
         db.Add(posting);
         await db.SaveChangesAsync();
         return posting.Id;

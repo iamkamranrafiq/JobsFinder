@@ -10,6 +10,7 @@ using JobsFinder.Application.Sourcing;
 using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
+using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Cycles;
 using Microsoft.EntityFrameworkCore;
 
@@ -283,7 +284,7 @@ public sealed class TenantIsolationTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.NotFound, active.StatusCode);
         Assert.NotEqual(HttpStatusCode.Created, create.StatusCode);
         await using var db = TenancySupport.Db(factory, null);
-        Assert.False(await db.Jobs.IgnoreQueryFilters().AnyAsync(j => j.Url == new Uri(url)));
+        Assert.False(await db.Jobs.IgnoreQueryFilters([AppDbContext.TenantFilter]).AnyAsync(j => j.Url == new Uri(url)));
     }
 
     // ---------- F1.2-BR2: postings are shared ----------
