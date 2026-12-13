@@ -128,7 +128,7 @@ public class TenantIntegrityTests(ApiFactory factory)
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         // Without Identity's own duplicate check, the unique index is what refuses the second account, as in a race.
         users.UserValidators.Clear();
-        var identity = new IdentityService(users, scope.ServiceProvider.GetRequiredService<IPasswordHasher<AppUser>>(), db);
+        var identity = new IdentityService(users, scope.ServiceProvider.GetRequiredService<IPasswordHasher<AppUser>>(), db, TimeProvider.System);
 
         var result = await identity.CreateUserAsync(email.ToUpperInvariant(), GoodPassword, Tenant.Create(DateTimeOffset.UtcNow), CancellationToken.None);
         await db.SaveChangesAsync(CancellationToken.None);

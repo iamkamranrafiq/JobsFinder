@@ -23,6 +23,7 @@ function isUnauthorized(error: unknown): boolean {
  * Sends the access token with every /api request. A 401 from a protected endpoint means the access token has
  * expired or its session was revoked: the session is refreshed once and the request retried with the new token
  * (F1.1-AC4). If the refresh is refused, the session is dropped and the user is sent to sign in (F1.1-AC7).
+ * If the refresh is rate-limited (429, F1.1-BR4), its error is passed on and the user stays signed in.
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith('/api/')) {

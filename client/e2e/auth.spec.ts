@@ -122,6 +122,47 @@ test.describe('signed out', () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 
+  for (const refusal of [
+    {
+      req: 'F1.1-AC3',
+      name: 'a locked account shows the lockout message',
+      status: 401,
+      title:
+        'Too many failed sign-in attempts. Your account is locked for up to 15 minutes; try again later.',
+      code: 'auth_locked_out',
+    },
+    {
+      req: 'F1.1-BR4',
+      name: 'a rate-limited sign-in shows the wait message',
+      status: 429,
+      title: 'Too many attempts. Wait a minute and try again.',
+      code: 'auth_rate_limited',
+    },
+  ]) {
+    test(`${refusal.req} ${refusal.name} and stays on sign-in`, async ({ page }) => {
+      await page.route('**/api/auth/login', (route) =>
+        route.fulfill({
+          status: refusal.status,
+          contentType: 'application/problem+json',
+          headers: refusal.status === 429 ? { 'Retry-After': '42' } : {},
+          body: JSON.stringify({
+            title: refusal.title,
+            status: refusal.status,
+            code: refusal.code,
+          }),
+        }),
+      );
+
+      await page.goto('/login');
+      await page.getByLabel('Email').fill('ada@example.com');
+      await page.getByLabel('Password').fill('correct horse battery staple');
+      await page.getByRole('button', { name: 'Sign in' }).click();
+
+      await expect(page.getByRole('alert')).toHaveText(refusal.title);
+      await expect(page).toHaveURL(/\/login$/);
+    });
+  }
+
   test('F1.1-AC1 signing in returns to the page that was asked for', async ({ page }) => {
     await stubSourceStatus(page);
     await stubJobs(page);

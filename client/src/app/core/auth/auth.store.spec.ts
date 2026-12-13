@@ -143,6 +143,27 @@ describe('safeReturnUrl', () => {
 });
 
 describe('toAuthErrorMessage', () => {
+  it('F1.1-AC3 shows the lockout reason the API gives', () => {
+    const title =
+      'Too many failed sign-in attempts. Your account is locked for up to 15 minutes; try again later.';
+
+    expect(
+      toAuthErrorMessage(
+        new HttpErrorResponse({ status: 401, error: { title, code: 'auth_locked_out' } }),
+      ),
+    ).toBe(title);
+  });
+
+  it('F1.1-BR4 shows the rate-limit reason the API gives', () => {
+    const title = 'Too many attempts. Wait a minute and try again.';
+
+    expect(
+      toAuthErrorMessage(
+        new HttpErrorResponse({ status: 429, error: { title, code: 'auth_rate_limited' } }),
+      ),
+    ).toBe(title);
+  });
+
   it('F1.1-AC2 joins every field reason of a 400', () => {
     const error = new HttpErrorResponse({
       status: 400,
@@ -211,6 +232,32 @@ describe('AuthStore.refreshSession', () => {
     expect(await firstValueFrom(store.refreshSession())).toBeNull();
     expect(store.user()).toBeNull();
     expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+  });
+
+  it('F1.1-BR4 a rate-limited refresh keeps the session and passes the error on', async () => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session(-1)));
+    const limited = new HttpErrorResponse({
+      status: 429,
+      error: {
+        title: 'Too many attempts. Wait a minute and try again.',
+        code: 'auth_rate_limited',
+      },
+    });
+    const { store } = setup({ refresh: () => throwError(() => limited) });
+
+    await expect(firstValueFrom(store.refreshSession())).rejects.toBe(limited);
+    expect(store.user()).not.toBeNull();
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
+  });
+
+  it('F1.1-BR4 only a rate-limited refresh keeps the session; a server error still drops it', async () => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session(-1)));
+    const { store } = setup({
+      refresh: () => throwError(() => new HttpErrorResponse({ status: 503 })),
+    });
+
+    expect(await firstValueFrom(store.refreshSession())).toBeNull();
+    expect(store.hasSession()).toBe(false);
   });
 
   it('F1.1-AC4 calls made while a refresh is running share it', async () => {

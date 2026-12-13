@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using JobsFinder.Api.Auth;
 using JobsFinder.Api.ErrorHandling;
+using JobsFinder.Api.RateLimiting;
 using JobsFinder.Application.Auth;
 
 namespace JobsFinder.Api.Endpoints;
@@ -9,7 +10,11 @@ internal static class AuthEndpoints
 {
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/auth").WithTags("Auth");
+        // F1.1-BR4: every auth endpoint is rate-limited per client IP (429 problem details).
+        var group = app.MapGroup("/api/auth")
+            .WithTags("Auth")
+            .RequireRateLimiting(AuthRateLimit.PolicyName)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         // F1.1-AC1: creates the account and its tenant and signs the user in.
         group.MapPost("/register", async (RegisterUserCommand command, RegisterUserHandler handler, HttpContext http, CancellationToken ct) =>
@@ -20,6 +25,7 @@ internal static class AuthEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        // F1.1-AC3: 401 auth_invalid_credentials, or auth_locked_out after 5 wrong passwords in a row.
         group.MapPost("/login", async (LoginUserCommand command, LoginUserHandler handler, HttpContext http, CancellationToken ct) =>
                 (await handler.HandleAsync(command, ct)).ToHttpResult(session => SignedIn(http, session, StatusCodes.Status200OK)))
             .AllowAnonymous()

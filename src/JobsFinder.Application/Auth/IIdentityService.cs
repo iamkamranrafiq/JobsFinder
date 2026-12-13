@@ -12,6 +12,14 @@ public interface IIdentityService
     /// </summary>
     Task<Result<AuthUserDto>> CreateUserAsync(string email, string password, Tenant tenant, CancellationToken cancellationToken);
 
-    /// <summary>The account for this email and password, or null when either is wrong.</summary>
-    Task<AuthUserDto?> FindByCredentialsAsync(string email, string password, CancellationToken cancellationToken);
+    /// <summary>
+    /// Checks this email and password (F1.1-AC3, BR3):
+    /// <list type="bullet">
+    /// <item>A locked account is refused without checking the password, and the attempt is not counted.</item>
+    /// <item>A wrong password counts toward lockout; the attempt that reaches the limit locks the account.</item>
+    /// <item>The right password resets the count.</item>
+    /// <item>An unknown email is <see cref="CredentialCheckStatus.Invalid"/> and is never reported as locked.</item>
+    /// </list>
+    /// </summary>
+    Task<CredentialCheck> CheckCredentialsAsync(string email, string password, CancellationToken cancellationToken);
 }

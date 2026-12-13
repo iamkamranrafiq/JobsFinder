@@ -148,6 +148,50 @@ public class AuthHandlerTests
     }
 
     [Fact]
+    public async Task Login_AttemptThatLocksTheAccount_ReturnsLockedOut_F1_1_AC3()
+    {
+        _identity.Next = CredentialCheck.LockedNow(Guid.NewGuid(), Now.AddMinutes(AuthLimits.LockoutMinutes));
+
+        var result = await CreateLogin().HandleAsync(new LoginUserCommand("ada@example.com", "wrong password!"), CancellationToken.None);
+
+        Assert.Equal(ErrorType.Unauthorized, result.Error!.Type);
+        Assert.Equal("auth_locked_out", result.Error.Code);
+        Assert.Contains("15 minutes", result.Error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Login_LockedAccountWithRightPassword_IsRefusedAndStartsNoSession_F1_1_AC3()
+    {
+        var user = new AuthUserDto(Guid.NewGuid(), Guid.NewGuid(), "ada@example.com");
+        _identity.Accounts[("ada@example.com", "correct horse battery")] = user;
+        _identity.Next = CredentialCheck.StillLocked(user.Id);
+
+        var result = await CreateLogin().HandleAsync(new LoginUserCommand("ada@example.com", "correct horse battery"), CancellationToken.None);
+
+        Assert.Equal("auth_locked_out", result.Error!.Code);
+        Assert.Equal(0, _tokens.IssuedCount);
+        Assert.Empty(_sessions.Sessions);
+    }
+
+    [Fact]
+    public async Task Login_WrongPasswordOnKnownAccount_ReturnsInvalidCredentialsNotLockout_F1_1_BR3()
+    {
+        _identity.Next = CredentialCheck.WrongPassword(Guid.NewGuid(), AuthLimits.MaxFailedSignInAttempts - 1);
+
+        var result = await CreateLogin().HandleAsync(new LoginUserCommand("ada@example.com", "wrong password!"), CancellationToken.None);
+
+        Assert.Equal("auth_invalid_credentials", result.Error!.Code);
+        Assert.Empty(_sessions.Sessions);
+    }
+
+    [Fact]
+    public void AuthLimits_Lockout_Is5AttemptsFor15Minutes_F1_1_BR3()
+    {
+        Assert.Equal(5, AuthLimits.MaxFailedSignInAttempts);
+        Assert.Equal(15, AuthLimits.LockoutMinutes);
+    }
+
+    [Fact]
     public void Tenant_Create_SetsIdAndCreatedAt_F1_1_BR6()
     {
         var a = Tenant.Create(Now);
@@ -164,6 +208,9 @@ public class AuthHandlerTests
         public Dictionary<(string Email, string Password), AuthUserDto> Accounts { get; } = [];
         public Error? FailWith { get; set; }
 
+        /// <summary>When set, the next credential check returns this instead of looking up <see cref="Accounts"/>.</summary>
+        public CredentialCheck? Next { get; set; }
+
         public Task<Result<AuthUserDto>> CreateUserAsync(string email, string password, Tenant tenant, CancellationToken cancellationToken)
         {
             if (FailWith is not null)
@@ -175,8 +222,17 @@ public class AuthHandlerTests
             return Task.FromResult<Result<AuthUserDto>>(new AuthUserDto(Guid.NewGuid(), tenant.Id, email));
         }
 
-        public Task<AuthUserDto?> FindByCredentialsAsync(string email, string password, CancellationToken cancellationToken) =>
-            Task.FromResult(Accounts.GetValueOrDefault((email, password)));
+        public Task<CredentialCheck> CheckCredentialsAsync(string email, string password, CancellationToken cancellationToken)
+        {
+            if (Next is { } next)
+            {
+                return Task.FromResult(next);
+            }
+
+            return Task.FromResult(Accounts.TryGetValue((email, password), out var user)
+                ? CredentialCheck.Success(user)
+                : CredentialCheck.UnknownAccount());
+        }
     }
 
     private sealed class FakeBreachedPasswordList : IBreachedPasswordList

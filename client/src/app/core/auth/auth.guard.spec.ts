@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import {
   ActivatedRouteSnapshot,
@@ -81,6 +82,17 @@ describe('authGuard', () => {
     expect(result).toBeInstanceOf(UrlTree);
     expect(TestBed.inject(Router).serializeUrl(result as UrlTree)).toBe('/login?returnUrl=%2Fcv');
     expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+  });
+
+  it('F1.1-BR4 a rate-limited refresh sends the user to sign in but keeps the session', async () => {
+    signIn(-1);
+    const api = { refresh: () => throwError(() => new HttpErrorResponse({ status: 429 })) };
+
+    const result = await resolve(run(authGuard, '/cv', api));
+
+    expect(result).toBeInstanceOf(UrlTree);
+    expect(TestBed.inject(Router).serializeUrl(result as UrlTree)).toBe('/login?returnUrl=%2Fcv');
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
   });
 
   it('F1.1-AC4 a visitor who never signed in is not refreshed', () => {
