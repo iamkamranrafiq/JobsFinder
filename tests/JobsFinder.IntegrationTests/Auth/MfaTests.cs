@@ -33,6 +33,9 @@ public class MfaTests(ApiFactory factory)
     {
         private long? _lastStep;
 
+        /// <summary>The time step of the last code <see cref="NextCode"/> handed out.</summary>
+        public long? LastStep => _lastStep;
+
         public string NextCode()
         {
             var now = Totp.TimeStep(DateTimeOffset.UtcNow);
@@ -203,6 +206,37 @@ public class MfaTests(ApiFactory factory)
         var replay = await VerifyAsync((await ChallengeAsync(account.Email)).MfaToken, code);
 
         await AssertProblemAsync(replay, HttpStatusCode.Unauthorized, "auth_mfa_invalid_code");
+    }
+
+    private Task<long?> LastTimeStepAsync(Guid userId) =>
+        WithDbAsync(db => db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.MfaLastTimeStep).SingleAsync());
+
+    [Fact]
+    public async Task VerifyMfa_CodeUsedToTurnMfaOn_IsRefusedAtSignIn_F1_1_AC6()
+    {
+        var account = await RegisterAsync();
+        var app = await SetUpAsync(account);
+        var enableCode = app.NextCode();
+        Assert.Equal(HttpStatusCode.OK, (await PostCodeAsync(account, "/api/auth/mfa/enable", enableCode)).StatusCode);
+
+        // Turning MFA on used the code's time step, and the step survives Identity's save of the user row.
+        Assert.Equal(app.LastStep, await LastTimeStepAsync(account.UserId));
+
+        // Someone who saw the enable code (and knows the password) cannot reuse it to sign in.
+        var replay = await VerifyAsync((await ChallengeAsync(account.Email)).MfaToken, enableCode);
+
+        await AssertProblemAsync(replay, HttpStatusCode.Unauthorized, "auth_mfa_invalid_code");
+    }
+
+    [Fact]
+    public async Task DisableMfa_UsedTimeStepIsKept_F1_1_AC6()
+    {
+        var (account, app) = await RegisterWithMfaAsync();
+        var disableCode = app.NextCode();
+
+        Assert.Equal(HttpStatusCode.OK, (await PostCodeAsync(account, "/api/auth/mfa/disable", disableCode)).StatusCode);
+
+        Assert.Equal(app.LastStep, await LastTimeStepAsync(account.UserId));
     }
 
     [Fact]

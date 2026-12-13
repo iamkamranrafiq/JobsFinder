@@ -16,6 +16,7 @@ import {
   Observable,
   catchError,
   defer,
+  exhaustMap,
   finalize,
   firstValueFrom,
   from,
@@ -234,7 +235,8 @@ export const AuthStore = signalStore(
       verifyMfa: rxMethod<MfaCodeRequest>(
         pipe(
           tap(() => patchState(store, { pending: true, error: null })),
-          switchMap(({ code, returnUrl }) => {
+          // One code check at a time: a second submit must not reach the API as a replay of the same code.
+          exhaustMap(({ code, returnUrl }) => {
             const challenge = store.mfaChallenge();
             if (!challenge) {
               patchState(store, { pending: false, error: MFA_CHALLENGE_EXPIRED_MESSAGE });

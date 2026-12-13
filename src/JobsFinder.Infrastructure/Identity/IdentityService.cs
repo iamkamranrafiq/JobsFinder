@@ -163,7 +163,7 @@ internal sealed class IdentityService(
             return AuthErrors.MfaSetupRequired;
         }
 
-        if (!await TryUseCodeAsync(user.Id, key, code, cancellationToken))
+        if (!await TryUseCodeAsync(user, key, code, cancellationToken))
         {
             return AuthErrors.MfaCodeRejected;
         }
@@ -188,13 +188,14 @@ internal sealed class IdentityService(
             return AuthErrors.MfaNotEnabled;
         }
 
-        if (!await TryUseCodeAsync(user.Id, key, code, cancellationToken))
+        if (!await TryUseCodeAsync(user, key, code, cancellationToken))
         {
             return AuthErrors.MfaCodeRejected;
         }
 
         // Turning it off changes the security stamp, so a challenge from an earlier password step stops working.
-        // The last used time step is kept: time only moves forward, so it can never block a later code.
+        // The used time step survives (TryUseCodeAsync set it on the tracked user too), and is kept after MFA is off:
+        // time only moves forward, so it can never block a later code.
         EnsureSucceeded(await users.SetTwoFactorEnabledAsync(user, false));
         EnsureSucceeded(await users.RemoveAuthenticationTokenAsync(user, AuthenticatorKeyProvider, AuthenticatorKeyName));
         return new MfaStatusDto(false);
@@ -251,8 +252,11 @@ internal sealed class IdentityService(
     /// <summary>
     /// F1.1-AC6: checks a code when turning MFA on or off, and uses up its time step (same replay rule as sign-in).
     /// Not counted toward lockout: the caller is already signed in, and the auth rate limit caps guessing (BR4).
+    /// The guarded UPDATE decides atomically whether the step is new. The step is then also set on the tracked
+    /// <paramref name="user"/>, because the caller's next UserManager write saves the whole row from the tracked
+    /// entity and would otherwise put the old step back, undoing the replay guard.
     /// </summary>
-    private async Task<bool> TryUseCodeAsync(Guid userId, string key, string code, CancellationToken cancellationToken)
+    private async Task<bool> TryUseCodeAsync(AppUser user, string key, string code, CancellationToken cancellationToken)
     {
         var step = Totp.Verify(Totp.DecodeKey(key), code, timeProvider.GetUtcNow());
         if (step is null)
@@ -260,10 +264,17 @@ internal sealed class IdentityService(
             return false;
         }
 
+        var userId = user.Id;
         var updated = await db.Users
             .Where(u => u.Id == userId && (u.MfaLastTimeStep == null || u.MfaLastTimeStep < step))
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.MfaLastTimeStep, step), cancellationToken);
-        return updated == 1;
+        if (updated != 1)
+        {
+            return false;
+        }
+
+        user.MfaLastTimeStep = step;
+        return true;
     }
 
     /// <summary>
