@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
-import { AuthResult, CLIENT_HEADER, Credentials } from './auth.model';
+import { AuthResult, CLIENT_HEADER, Credentials, LoginResponse } from './auth.model';
 
 /** Thin HTTP wrapper. No state here; the auth store calls it. */
 @Injectable({ providedIn: 'root' })
@@ -13,8 +13,14 @@ export class AuthApi {
     return this.http.post<AuthResult>('/api/auth/register', credentials);
   }
 
-  login(credentials: Credentials): Observable<AuthResult> {
-    return this.http.post<AuthResult>('/api/auth/login', credentials);
+  /** A session, or (F1.1-AC6) a challenge when the account has MFA on. */
+  login(credentials: Credentials): Observable<LoginResponse> {
+    return this.http.post<LoginResponse>('/api/auth/login', credentials);
+  }
+
+  /** F1.1-AC6: the code step of an MFA sign-in. The refresh cookie is set when it succeeds. */
+  verifyMfa(mfaToken: string, code: string): Observable<AuthResult> {
+    return this.http.post<AuthResult>('/api/auth/mfa/verify', { mfaToken, code });
   }
 
   /** F1.1-AC4: the httpOnly refresh cookie goes along by itself (same origin); a new pair comes back. */

@@ -33,6 +33,33 @@ public static class AuthErrors
     public static readonly Error SessionExpired =
         Error.Unauthorized("auth_session_expired", "Your session has ended. Sign in again.");
 
+    public const string MfaCodeRejectedMessage = "The verification code is incorrect.";
+
+    /// <summary>F1.1-AC6: the TOTP code at sign-in is wrong, expired or already used.</summary>
+    public static readonly Error MfaInvalidCode =
+        Error.Unauthorized("auth_mfa_invalid_code", MfaCodeRejectedMessage);
+
+    /// <summary>
+    /// F1.1-AC6: the challenge from the password step is missing, forged, older than 5 minutes, or no longer matches the
+    /// account (MFA turned off or re-keyed). The user starts again with the password.
+    /// </summary>
+    public static readonly Error MfaChallengeExpired =
+        Error.Unauthorized("auth_mfa_challenge_expired", "Your sign-in attempt expired. Sign in again.");
+
+    public static readonly Error MfaAlreadyEnabled =
+        Error.Conflict("auth_mfa_already_enabled", "Two-factor authentication is already on.");
+
+    public static readonly Error MfaNotEnabled =
+        Error.Conflict("auth_mfa_not_enabled", "Two-factor authentication is not on.");
+
+    /// <summary>Turning MFA on before a key was set up.</summary>
+    public static readonly Error MfaSetupRequired =
+        Error.Conflict("auth_mfa_setup_required", "Set up two-factor authentication first.");
+
+    /// <summary>A wrong code when turning MFA on or off: a field error on the form.</summary>
+    public static readonly Error MfaCodeRejected =
+        Error.Validation(new Dictionary<string, string[]> { ["Code"] = [MfaCodeRejectedMessage] });
+
     public static Error PasswordRejected(params string[] reasons) =>
         Error.Validation(new Dictionary<string, string[]> { [nameof(RegisterUserCommand.Password)] = reasons });
 }

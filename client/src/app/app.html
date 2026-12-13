@@ -12,6 +12,14 @@
       <span class="account-email muted" data-testid="signed-in-email" [attr.title]="user.email">{{
         user.email
       }}</span>
+      <a
+        mat-button
+        routerLink="/account/security"
+        routerLinkActive="active"
+        ariaCurrentWhenActive="page"
+        data-testid="security-link"
+        >Security</a
+      >
       <button
         mat-button
         type="button"

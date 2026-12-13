@@ -6,7 +6,12 @@ import { catchError, switchMap, throwError } from 'rxjs';
 import { AuthStore } from './auth.store';
 
 /** Called without an access token. */
-const ANONYMOUS_API = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh'];
+const ANONYMOUS_API = [
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/refresh',
+  '/api/auth/mfa/verify',
+];
 
 /** A 401 here never triggers a refresh: sign-out has already dropped the session. */
 const NO_REFRESH_API = [...ANONYMOUS_API, '/api/auth/logout'];

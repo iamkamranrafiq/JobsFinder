@@ -16,7 +16,7 @@ internal sealed class AuthRateLimitOptions
 }
 
 /// <summary>
-/// F1.1-BR4: each auth endpoint (register, login, refresh, logout) accepts 10 requests per minute per client IP. The
+/// F1.1-BR4: each auth endpoint (register, login, refresh, logout, mfa/*) accepts 10 requests per minute per client IP. The
 /// 11th in a window gets 429 problem details with <c>code: "auth_rate_limited"</c> and a <c>Retry-After</c> header.
 /// The limit can be raised through configuration (integration tests do), but never switched off.
 /// </summary>

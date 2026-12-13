@@ -4,8 +4,14 @@ import { Router, provideRouter } from '@angular/router';
 import { Observable, firstValueFrom, of, throwError } from 'rxjs';
 
 import { AuthApi } from './auth.api';
-import { AuthResult, Credentials, SESSION_STORAGE_KEY } from './auth.model';
-import { AuthStore, REFRESH_LOCK, safeReturnUrl, toAuthErrorMessage } from './auth.store';
+import { AuthResult, Credentials, MfaChallenge, SESSION_STORAGE_KEY } from './auth.model';
+import {
+  AuthStore,
+  MFA_CHALLENGE_EXPIRED_MESSAGE,
+  REFRESH_LOCK,
+  safeReturnUrl,
+  toAuthErrorMessage,
+} from './auth.store';
 
 const session = (minutes = 15): AuthResult => ({
   accessToken: 'token-1',
@@ -13,7 +19,10 @@ const session = (minutes = 15): AuthResult => ({
   user: { id: 'u1', tenantId: 't1', email: 'ada@example.com' },
 });
 
-function setup(api: Partial<Record<keyof AuthApi, (c?: Credentials) => Observable<unknown>>> = {}) {
+function setup(
+  api: Partial<Record<keyof AuthApi, (c?: Credentials) => Observable<unknown>>> = {},
+  verifyMfa: (mfaToken: string, code: string) => Observable<unknown> = () => of(session()),
+) {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
@@ -24,6 +33,7 @@ function setup(api: Partial<Record<keyof AuthApi, (c?: Credentials) => Observabl
           login: api.login ?? (() => of(session())),
           logout: api.logout ?? (() => of(undefined)),
           refresh: api.refresh ?? (() => of(session())),
+          verifyMfa,
         },
       },
     ],
@@ -316,5 +326,105 @@ describe('AuthStore.refreshSession', () => {
     globalThis.dispatchEvent(new StorageEvent('storage', { key: SESSION_STORAGE_KEY }));
 
     expect(store.accessToken()).toBe('tab-2');
+  });
+});
+
+describe('AuthStore MFA sign-in (F1.1-AC6)', () => {
+  beforeEach(() => localStorage.clear());
+
+  const challenge: MfaChallenge = {
+    mfaToken: 'challenge-1',
+    expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+  };
+
+  const problem = (status: number, code: string, title: string) =>
+    throwError(() => new HttpErrorResponse({ status, error: { title, code } }));
+
+  it('F1.1-AC6 a password sign-in that needs a code keeps the user on the page, signed out', () => {
+    const { store, navigated } = setup({ login: () => of(challenge) });
+
+    store.login({ email: 'ada@example.com', password: 'correct horse battery', returnUrl: '/cv' });
+
+    expect(store.mfaChallenge()).toEqual(challenge);
+    expect(store.user()).toBeNull();
+    expect(store.isSignedIn()).toBe(false);
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    expect(navigated).toEqual([]);
+  });
+
+  it('F1.1-AC6 a valid code signs the user in and goes to the return URL', () => {
+    const sent: [string, string][] = [];
+    const { store, navigated } = setup({ login: () => of(challenge) }, (token, code) => {
+      sent.push([token, code]);
+      return of(session());
+    });
+    store.login({ email: 'ada@example.com', password: 'correct horse battery' });
+
+    store.verifyMfa({ code: '123456', returnUrl: '/cv' });
+
+    expect(sent).toEqual([['challenge-1', '123456']]);
+    expect(store.mfaChallenge()).toBeNull();
+    expect(store.accessToken()).toBe('token-1');
+    expect(JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY)!).accessToken).toBe('token-1');
+    expect(navigated).toEqual(['/cv']);
+  });
+
+  it('F1.1-AC6 a wrong code shows the reason and keeps the code step', () => {
+    const { store, navigated } = setup({ login: () => of(challenge) }, () =>
+      problem(401, 'auth_mfa_invalid_code', 'The verification code is incorrect.'),
+    );
+    store.login({ email: 'ada@example.com', password: 'correct horse battery' });
+
+    store.verifyMfa({ code: '000000' });
+
+    expect(store.error()).toBe('The verification code is incorrect.');
+    expect(store.mfaChallenge()).toEqual(challenge);
+    expect(store.user()).toBeNull();
+    expect(store.pending()).toBe(false);
+    expect(navigated).toEqual([]);
+  });
+
+  it.each([
+    ['auth_mfa_challenge_expired', 'Your sign-in attempt expired. Sign in again.'],
+    ['auth_locked_out', 'Too many failed sign-in attempts.'],
+  ])('F1.1-AC6 %s ends the code step and goes back to the password', (code, title) => {
+    const { store } = setup({ login: () => of(challenge) }, () => problem(401, code, title));
+    store.login({ email: 'ada@example.com', password: 'correct horse battery' });
+
+    store.verifyMfa({ code: '123456' });
+
+    expect(store.mfaChallenge()).toBeNull();
+    expect(store.error()).toBe(title);
+  });
+
+  it('F1.1-AC6 a code without a pending challenge asks to sign in again, without calling the API', () => {
+    let calls = 0;
+    const { store } = setup({}, () => {
+      calls++;
+      return of(session());
+    });
+
+    store.verifyMfa({ code: '123456' });
+
+    expect(calls).toBe(0);
+    expect(store.error()).toBe(MFA_CHALLENGE_EXPIRED_MESSAGE);
+  });
+
+  it('F1.1-AC6 Back leaves the code step', () => {
+    const { store } = setup({ login: () => of(challenge) });
+    store.login({ email: 'ada@example.com', password: 'correct horse battery' });
+
+    store.cancelMfa();
+
+    expect(store.mfaChallenge()).toBeNull();
+    expect(store.error()).toBeNull();
+  });
+
+  it('F1.1-AC6 the challenge is never written to storage', () => {
+    const { store } = setup({ login: () => of(challenge) });
+
+    store.login({ email: 'ada@example.com', password: 'correct horse battery' });
+
+    expect(JSON.stringify({ ...localStorage })).not.toContain('challenge-1');
   });
 });

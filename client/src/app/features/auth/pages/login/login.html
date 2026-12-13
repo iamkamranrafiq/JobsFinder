@@ -1,20 +1,41 @@
 <div class="auth-page">
-  <h1>Sign in</h1>
-  <mat-card appearance="outlined">
-    <mat-card-content>
-      <app-credentials-form
-        mode="login"
-        submitLabel="Sign in"
-        [pending]="store.pending()"
-        [error]="store.error()"
-        (submitted)="onSubmit($event)"
-      />
-    </mat-card-content>
-  </mat-card>
-  <p class="muted">
-    New to JobsFinder?
-    <a routerLink="/register" [queryParams]="returnUrl() ? { returnUrl: returnUrl() } : {}"
-      >Create an account</a
-    >
-  </p>
+  @if (store.mfaChallenge()) {
+    <h1>Enter your verification code</h1>
+    <p class="muted">
+      Two-factor authentication is on for this account. Open your authenticator app and enter the
+      code it shows for JobsFinder.
+    </p>
+    <mat-card appearance="outlined">
+      <mat-card-content>
+        <app-totp-code-form
+          submitLabel="Verify"
+          cancelLabel="Back"
+          pendingLabel="Signing in"
+          [pending]="store.pending()"
+          [error]="store.error()"
+          (submitted)="onCode($event)"
+          (cancelled)="store.cancelMfa()"
+        />
+      </mat-card-content>
+    </mat-card>
+  } @else {
+    <h1>Sign in</h1>
+    <mat-card appearance="outlined">
+      <mat-card-content>
+        <app-credentials-form
+          mode="login"
+          submitLabel="Sign in"
+          [pending]="store.pending()"
+          [error]="store.error()"
+          (submitted)="onSubmit($event)"
+        />
+      </mat-card-content>
+    </mat-card>
+    <p class="muted">
+      New to JobsFinder?
+      <a routerLink="/register" [queryParams]="returnUrl() ? { returnUrl: returnUrl() } : {}"
+        >Create an account</a
+      >
+    </p>
+  }
 </div>

@@ -1,5 +1,6 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Auth;
+using JobsFinder.Application.Common;
 using JobsFinder.Domain.Auth;
 
 namespace JobsFinder.UnitTests.Application.Auth;
@@ -128,5 +129,58 @@ internal sealed class FakeAuthUnitOfWork(FakeAuthSessionRepository repository) :
             repository.Tokens.AddRange(tokens);
             throw;
         }
+    }
+}
+
+/// <summary>Challenge tokens as opaque strings, remembered with their claims; "expired" ones read back as null.</summary>
+internal sealed class FakeMfaChallengeTokens(TimeProvider time) : IMfaChallengeTokens
+{
+    public Dictionary<string, MfaChallengeClaims> Issued { get; } = [];
+
+    public HashSet<string> Expired { get; } = [];
+
+    public MfaChallengeDto Issue(Guid userId, string mfaStamp)
+    {
+        var token = $"challenge-{Issued.Count + 1}";
+        Issued[token] = new MfaChallengeClaims(userId, mfaStamp);
+        return new MfaChallengeDto(token, time.GetUtcNow().AddMinutes(AuthLimits.MfaChallengeMinutes));
+    }
+
+    public Task<MfaChallengeClaims?> ReadAsync(string token, CancellationToken cancellationToken) =>
+        Task.FromResult(!Expired.Contains(token) && Issued.TryGetValue(token, out var claims) ? claims : null);
+}
+
+/// <summary>Returns a scripted result for the sign-in code check and records what it was asked.</summary>
+internal sealed class FakeMfaService : IMfaService
+{
+    public CredentialCheck NextSignInCheck { get; set; } = CredentialCheck.ChallengeExpired();
+
+    public List<(Guid UserId, string Stamp, string Code)> SignInChecks { get; } = [];
+
+    public List<(Guid UserId, string Code)> Disabled { get; } = [];
+
+    public List<(Guid UserId, string Code)> Enabled { get; } = [];
+
+    public Task<bool?> IsEnabledAsync(Guid userId, CancellationToken cancellationToken) => Task.FromResult<bool?>(false);
+
+    public Task<Result<MfaSetupDto>> BeginSetupAsync(Guid userId, CancellationToken cancellationToken) =>
+        Task.FromResult<Result<MfaSetupDto>>(new MfaSetupDto("KEY", "otpauth://totp/x"));
+
+    public Task<Result<MfaStatusDto>> EnableAsync(Guid userId, string code, CancellationToken cancellationToken)
+    {
+        Enabled.Add((userId, code));
+        return Task.FromResult<Result<MfaStatusDto>>(new MfaStatusDto(true));
+    }
+
+    public Task<Result<MfaStatusDto>> DisableAsync(Guid userId, string code, CancellationToken cancellationToken)
+    {
+        Disabled.Add((userId, code));
+        return Task.FromResult<Result<MfaStatusDto>>(new MfaStatusDto(false));
+    }
+
+    public Task<CredentialCheck> CheckSignInCodeAsync(Guid userId, string mfaStamp, string code, CancellationToken cancellationToken)
+    {
+        SignInChecks.Add((userId, mfaStamp, code));
+        return Task.FromResult(NextSignInCheck);
     }
 }

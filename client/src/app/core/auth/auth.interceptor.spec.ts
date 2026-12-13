@@ -69,6 +69,25 @@ describe('authInterceptor', () => {
     );
   });
 
+  it('F1.1-AC6 the MFA code step is sent without a token and a 401 there never triggers a refresh', () => {
+    const { http, backend, store } = setup(true);
+    let failed = false;
+
+    http.post('/api/auth/mfa/verify', { mfaToken: 'c', code: '123456' }).subscribe({
+      error: () => (failed = true),
+    });
+    const request = backend.expectOne('/api/auth/mfa/verify');
+    expect(request.request.headers.has('Authorization')).toBe(false);
+    request.flush(
+      { title: 'The verification code is incorrect.', code: 'auth_mfa_invalid_code' },
+      UNAUTHORIZED_STATUS,
+    );
+
+    expect(failed).toBe(true);
+    backend.expectNone('/api/auth/refresh');
+    expect(store.accessToken()).toBe('token-1');
+  });
+
   it('never sends the token to other hosts', () => {
     const { http, backend } = setup(true);
 
