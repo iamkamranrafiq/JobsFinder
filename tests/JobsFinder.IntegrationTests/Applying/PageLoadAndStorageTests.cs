@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using JobsFinder.Application.Applying;
+using JobsFinder.IntegrationTests.Tenancy;
 using JobsFinder.BrowserAutomation;
 using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Cv;
@@ -151,7 +152,7 @@ public sealed class PageLoadAndStorageTests(ApiFactory factory)
     {
         var shared = factory.Services.GetRequiredService<IConfiguration>()["ConnectionStrings:JobsFinder"]!;
         var connection = new NpgsqlConnectionStringBuilder(shared) { Database = $"apply_{Guid.NewGuid():N}", Pooling = false }.ConnectionString;
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options, new FixedTenantContext(null));
         try
         {
             var all = db.Database.GetMigrations().ToList();

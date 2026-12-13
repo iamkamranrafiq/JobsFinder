@@ -19,11 +19,11 @@ internal sealed class FakeCycleRepository : ICycleRepository
     public Task<CycleScreenshotDto?> GetScreenshotAsync(Guid id, int step, CancellationToken cancellationToken) =>
         Task.FromResult<CycleScreenshotDto?>(null);
 
-    public Task<Guid?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    public Task<StartedCycle?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         var next = Cycles.Where(c => c.Status == CycleStatus.Queued).OrderBy(c => c.CreatedAt).FirstOrDefault();
         next?.Start(now);
-        return Task.FromResult(next?.Id);
+        return Task.FromResult(next is null ? null : new StartedCycle(next.Id, next.TenantId));
     }
 
     public Task<int> FailRunningAsync(CycleReason reason, DateTimeOffset now, CancellationToken cancellationToken)

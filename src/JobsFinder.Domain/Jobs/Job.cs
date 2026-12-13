@@ -1,8 +1,9 @@
 using JobsFinder.Domain.Common;
+using JobsFinder.Domain.Tenants;
 
 namespace JobsFinder.Domain.Jobs;
 
-public sealed class Job
+public sealed class Job : ITenantOwned
 {
     public const int TitleMaxLength = 200;
     public const int CompanyMaxLength = 200;
@@ -15,6 +16,10 @@ public sealed class Job
     }
 
     public Guid Id { get; private set; }
+
+    /// <summary>The owning tenant, set by the server on first save (F1.2-BR1).</summary>
+    public Guid TenantId { get; private set; }
+
     public string Title { get; private set; } = string.Empty;
     public string Company { get; private set; } = string.Empty;
     public string? Location { get; private set; }

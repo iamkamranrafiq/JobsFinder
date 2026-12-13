@@ -18,6 +18,6 @@ internal sealed class CvDocumentConfiguration : IEntityTypeConfiguration<CvDocum
         builder.Property(d => d.Content).HasColumnType("bytea").IsRequired();
         builder.Property(d => d.Sha256).HasMaxLength(CvDocument.Sha256Length).IsFixedLength().IsRequired();
 
-        builder.HasIndex(d => d.UploadedAt);
+        builder.HasIndex(d => new { d.TenantId, d.UploadedAt });
     }
 }

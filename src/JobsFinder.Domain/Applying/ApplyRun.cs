@@ -1,9 +1,10 @@
 using JobsFinder.Domain.Common;
+using JobsFinder.Domain.Tenants;
 
 namespace JobsFinder.Domain.Applying;
 
 /// <summary>One DryRun apply of a profile version to a posting (F0.3-AC1). Never changed after insert.</summary>
-public sealed class ApplyRun
+public sealed class ApplyRun : ITenantOwned
 {
     // Required by EF Core; real instances go through the factories.
     private ApplyRun()
@@ -11,6 +12,10 @@ public sealed class ApplyRun
     }
 
     public Guid Id { get; private set; }
+
+    /// <summary>The owning tenant, set by the server on first save (F1.2-BR1).</summary>
+    public Guid TenantId { get; private set; }
+
     public Guid JobPostingId { get; private set; }
 
     /// <summary>The profile version the answers came from (spec D9).</summary>
