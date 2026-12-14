@@ -21,7 +21,7 @@ internal sealed class TestTenantContext(IHttpContextAccessor httpContextAccessor
         {
             if (httpContextAccessor.HttpContext is not { } http)
             {
-                return scope.TenantId ?? ApiFactory.TestUser.TenantId;
+                return scope.NamedTenantId ?? ApiFactory.TestUser.TenantId;
             }
 
             return http.User.Identity?.IsAuthenticated == true

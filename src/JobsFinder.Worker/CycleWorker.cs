@@ -9,10 +9,12 @@ namespace JobsFinder.Worker;
 /// Takes queued cycles from the database, oldest first, and runs them one at a time, off any request (F0.4-BR1).
 /// On a graceful stop the running cycle is cancelled and stored as Failed(Interrupted). After a crash, the next start
 /// fails every cycle that is still running, also as Interrupted (F0.4 edge case). That assumes one worker, which holds in
-/// Phase 0; resuming and several workers are F1.3.
+/// Phase 0; resuming and several workers are F1.3. Taking and sweeping the queue is cross-tenant work with no tenant;
+/// running a cycle and storing its failure go through <see cref="TenantJobRunner"/> for the cycle's tenant (F1.2-BR3).
 /// </summary>
 internal sealed partial class CycleWorker(
     IServiceScopeFactory scopes,
+    TenantJobRunner jobs,
     CycleWorkerSettings settings,
     TimeProvider timeProvider,
     ILogger<CycleWorker> logger) : BackgroundService
@@ -80,14 +82,18 @@ internal sealed partial class CycleWorker(
             .TryStartNextAsync(timeProvider.GetUtcNow(), stoppingToken);
     }
 
+    /// <summary>
+    /// F1.2-BR3: a cycle runs for the tenant that queued it, so it sees only that tenant's CV and stores its run there.
+    /// </summary>
     private async Task RunAsync(StartedCycle started, CancellationToken stoppingToken)
     {
         var cycleId = started.Id;
         try
         {
-            await using var scope = scopes.CreateAsyncScope();
-            UseTenant(scope.ServiceProvider, started.TenantId);
-            await scope.ServiceProvider.GetRequiredService<RunCycleHandler>().HandleAsync(cycleId, stoppingToken);
+            await jobs.RunAsync(
+                started.TenantId,
+                (services, ct) => services.GetRequiredService<RunCycleHandler>().HandleAsync(cycleId, ct),
+                stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -101,36 +107,35 @@ internal sealed partial class CycleWorker(
         }
     }
 
-    /// <summary>In a new scope, because the failed one may hold unsaved changes. Never throws.</summary>
+    /// <summary>
+    /// In a new scope (the failed one may hold unsaved changes), again for the cycle's own tenant. Never throws.
+    /// </summary>
     private async Task RecordFailureAsync(StartedCycle started, CycleReason reason)
     {
         var cycleId = started.Id;
         using var timeout = new CancellationTokenSource(RecordTimeout);
         try
         {
-            await using var scope = scopes.CreateAsyncScope();
-            var services = scope.ServiceProvider;
-            UseTenant(services, started.TenantId);
-            var cycle = await services.GetRequiredService<ICycleRepository>().GetForUpdateAsync(cycleId, timeout.Token);
-            if (cycle is null || cycle.IsFinished)
-            {
-                return;
-            }
+            await jobs.RunAsync(
+                started.TenantId,
+                async (services, ct) =>
+                {
+                    var cycle = await services.GetRequiredService<ICycleRepository>().GetForUpdateAsync(cycleId, ct);
+                    if (cycle is null || cycle.IsFinished)
+                    {
+                        return;
+                    }
 
-            cycle.Fail(reason, timeProvider.GetUtcNow());
-            await services.GetRequiredService<IUnitOfWork>().SaveChangesAsync(timeout.Token);
+                    cycle.Fail(reason, timeProvider.GetUtcNow());
+                    await services.GetRequiredService<IUnitOfWork>().SaveChangesAsync(ct);
+                },
+                timeout.Token);
         }
         catch (Exception e)
         {
             LogRecordFailed(logger, e, cycleId);
         }
     }
-
-    /// <summary>
-    /// F1.2: a cycle runs for the tenant that queued it, so it sees only that tenant's CV and stores its run there.
-    /// </summary>
-    private static void UseTenant(IServiceProvider services, Guid tenantId) =>
-        services.GetRequiredService<ITenantScope>().Use(tenantId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cycle {CycleId} was interrupted because the worker is stopping")]
     private static partial void LogInterrupted(ILogger logger, Guid cycleId);
