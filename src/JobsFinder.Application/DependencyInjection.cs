@@ -6,6 +6,7 @@ using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
 using JobsFinder.Application.Sourcing;
+using JobsFinder.Application.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace JobsFinder.Application;
@@ -16,6 +17,9 @@ public static class DependencyInjection
     {
         services.AddSingleton(TimeProvider.System);
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
+
+        // F1.2-BR3: background workers run every job on tenant data through this guard.
+        services.AddSingleton<TenantJobRunner>();
 
         // One handler class per use case; register new ones here.
         services.AddScoped<CreateJobHandler>();
