@@ -2,7 +2,10 @@ using JobsFinder.Domain.Cycles;
 
 namespace JobsFinder.Application.Cycles;
 
-/// <summary>Implemented in Infrastructure. The worker's queue in Phase 0; F1.3 replaces it with the durable queue.</summary>
+/// <summary>
+/// Implemented in Infrastructure. Cycles are no longer the worker's queue: since F1.3 each cycle is run by a job in the
+/// durable queue (<see cref="BackgroundJobs.IBackgroundJobRepository"/>).
+/// </summary>
 public interface ICycleRepository
 {
     void Add(Cycle cycle);
@@ -14,20 +17,4 @@ public interface ICycleRepository
     Task<CycleDto?> GetAsync(Guid id, CancellationToken cancellationToken);
 
     Task<CycleScreenshotDto?> GetScreenshotAsync(Guid id, int step, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Starts the oldest queued cycle (<see cref="Cycle.Start"/>) in one statement that only succeeds while it is still
-    /// queued. Looks across all tenants (it is the worker's queue) and returns the cycle with its tenant, so the worker
-    /// can run it for that tenant (F1.2), or null when nothing is queued.
-    /// </summary>
-    Task<StartedCycle?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Fails every running cycle, of every tenant, with this reason, and returns how many. For a worker that starts after
-    /// a crash.
-    /// </summary>
-    Task<int> FailRunningAsync(CycleReason reason, DateTimeOffset now, CancellationToken cancellationToken);
 }
-
-/// <summary>A cycle the worker has just started, and the tenant it must run for (F1.2-BR1).</summary>
-public sealed record StartedCycle(Guid Id, Guid TenantId);

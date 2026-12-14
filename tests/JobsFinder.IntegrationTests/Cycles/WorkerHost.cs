@@ -30,9 +30,13 @@ internal sealed class WorkerHost : IAsyncDisposable
 
     public BrowserSpy Spy { get; }
 
-    public static async Task<WorkerHost> StartAsync(ApiFactory api, CycleWorkerSettings cycles)
+    /// <param name="prepareSite">
+    /// Sets up the fixture site before the worker starts, so a job the worker resumes at once already sees its pages.
+    /// </param>
+    public static async Task<WorkerHost> StartAsync(ApiFactory api, CycleWorkerSettings cycles, Action<FixtureSite>? prepareSite = null)
     {
         var site = await FixtureSite.StartAsync();
+        prepareSite?.Invoke(site);
         var spy = new BrowserSpy(site);
         var builder = CreateBuilder(api.Services.GetRequiredService<IConfiguration>().GetConnectionString("JobsFinder")!);
         builder.Services.AddDryRunWorker(builder.Configuration, cycles);
@@ -76,7 +80,7 @@ internal sealed class WorkerHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // Stopping cancels a cycle that is still running; it is then stored as Failed(Interrupted).
+        // Stopping cancels a cycle that is still running. Nothing more is stored: the next worker resumes it (F1.3-AC1).
         await _host.StopAsync();
         _host.Dispose();
         await NoSubmitChecks.AssertAndDisposeAsync(Spy, Site);

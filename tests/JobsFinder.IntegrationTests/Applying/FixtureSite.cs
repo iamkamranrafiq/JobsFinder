@@ -46,6 +46,9 @@ internal sealed class FixtureSite : IAsyncDisposable
     /// <summary>Path to a status to answer with while still sending its page, so that the browser draws the form.</summary>
     public ConcurrentDictionary<string, int> Statuses { get; } = new();
 
+    /// <summary>Paths that never answer, as "/hang" does; e.g. to stop a worker while a page loads, then serve it.</summary>
+    public ConcurrentDictionary<string, bool> Hanging { get; } = new();
+
     public IReadOnlyList<Hit> Hits => [.. _hits];
 
     public IReadOnlyList<string> WebSocketMessages => [.. _messages];
@@ -130,7 +133,7 @@ internal sealed class FixtureSite : IAsyncDisposable
             return;
         }
 
-        if (path == "/hang")
+        if (path == "/hang" || Hanging.ContainsKey(path))
         {
             await Task.Delay(Timeout.Infinite, context.RequestAborted).ContinueWith(_ => { }, TaskScheduler.Default);
             return;

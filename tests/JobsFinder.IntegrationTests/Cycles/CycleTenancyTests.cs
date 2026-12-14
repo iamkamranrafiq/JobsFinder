@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Domain.Applying;
+using JobsFinder.Domain.BackgroundJobs;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Applying;
@@ -56,25 +57,45 @@ public sealed class CycleTenancyTests(ApiFactory factory)
 
     [Fact]
     [Trait("REQ", "F1.2-BR1")]
-    public async Task CycleWorker_StoppedDuringRun_RecordsFailureUnderTheCyclesOwnTenant_F1_2_BR1()
+    [Trait("REQ", "F1.3-AC1")]
+    public async Task CycleWorker_StoppedDuringRun_ResumesUnderTheCyclesOwnTenant_F1_2_BR1_F1_3_AC1()
     {
-        // The worker host as production composes it: the real explicit tenant context, no test fallback to TestUser.
-        // The interrupted outcome is only stored if the failure-recording scope also runs for the cycle's tenant;
-        // without it the cycle is invisible there and would stay Running.
+        // The worker host as production composes it: the real explicit tenant context, no test fallback to TestUser. The
+        // resumed cycle only finds the user's CV, and its run is only stored as theirs, if it runs for the job's tenant.
         using var a = await TenancySupport.RegisterAsync(factory);
-        await TenancySupport.UploadCvAsync(a.Client);
-        var postingId = await TenancySupport.SeedPostingAsync(factory, FixtureSite.Host + "/hang");
-        var cycleId = await RunAsync(a.Client, postingId);
+        var aCv = await TenancySupport.UploadCvAsync(a.Client);
+        var postingId = await TenancySupport.SeedPostingAsync(factory, FixtureSite.Host + ApplyHost.JobPath);
+        Guid cycleId;
 
-        await using (var worker = await WorkerHost.StartAsync(factory, Worker))
+        await using (var worker = await WorkerHost.StartAsync(factory, Worker, site => site.Hanging[ApplyHost.JobPath] = true))
         {
+            cycleId = await RunAsync(a.Client, postingId);
             await WaitUntilAsync(a.Client, cycleId, c => c is { Status: CycleStatus.Running, Stage: CycleStage.Apply });
         }
 
-        await using var db = TenancySupport.Db(factory, a.TenantId);
-        var stored = await db.Cycles.AsNoTracking().SingleAsync(c => c.Id == cycleId);
-        Assert.Equal((CycleStatus.Failed, (CycleReason?)CycleReason.Interrupted), (stored.Status, stored.Reason));
-        Assert.Equal(a.TenantId, stored.TenantId);
+        await using (var db = TenancySupport.Db(factory, a.TenantId))
+        {
+            var stopped = await db.Cycles.AsNoTracking().SingleAsync(c => c.Id == cycleId);
+            Assert.Equal((CycleStatus.Running, CycleStage.Apply, (CycleReason?)null), (stopped.Status, stopped.Stage, stopped.Reason));
+        }
+
+        await using (var worker = await WorkerHost.StartAsync(factory, Worker, site => site.Pages[ApplyHost.JobPath] = FixturePages.NewBoard()))
+        {
+            var done = await CycleSupport.WaitUntilFinishedAsync(a.Client, cycleId, ThreeMinutes);
+
+            // Without its tenant the resumed cycle would find no CV and fail as NoProfile.
+            Assert.NotEqual(CycleReason.NoProfile, done.Reason);
+            Assert.NotEqual(CycleStatus.Failed, done.Status);
+            var runId = Assert.IsType<Guid>(done.ApplyRunId);
+            Assert.Equal(a.TenantId, await TenancySupport.StoredTenantAsync<ApplyRun>(factory, runId));
+
+            await using var db = TenancySupport.Db(factory, a.TenantId);
+            Assert.Equal(aCv.Profile.Id, await db.ApplyRuns.Where(r => r.Id == runId).Select(r => r.CandidateProfileId).SingleAsync());
+            Assert.Equal(a.TenantId, (await db.Cycles.AsNoTracking().SingleAsync(c => c.Id == cycleId)).TenantId);
+        }
+
+        var job = await CycleSupport.JobOfAsync(factory, cycleId);
+        Assert.Equal((a.TenantId, BackgroundJobState.Succeeded), (job.TenantId, job.State));
     }
 
     private static async Task<CycleDto> WaitUntilAsync(HttpClient client, Guid id, Func<CycleDto, bool> condition)

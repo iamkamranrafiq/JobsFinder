@@ -1,5 +1,6 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
+using JobsFinder.Application.BackgroundJobs;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
@@ -40,6 +41,10 @@ public static class DependencyInjection
         services.AddScoped<IFetchRunRepository, FetchRunRepository>();
         services.AddScoped<IApplyRunRepository, ApplyRunRepository>();
         services.AddScoped<ICycleRepository, CycleRepository>();
+
+        // F1.3: the durable job queue, and how a worker tells a database outage from an error in the work.
+        services.AddScoped<IBackgroundJobRepository, BackgroundJobRepository>();
+        services.AddSingleton<ITransientFailureDetector, NpgsqlTransientFailureDetector>();
         services.AddSingleton<ICvTextExtractor, CvTextExtractor>();
 
         services.AddAIProvider(configuration);

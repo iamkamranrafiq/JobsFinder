@@ -1,4 +1,5 @@
 using JobsFinder.Domain.Applying;
+using JobsFinder.Domain.BackgroundJobs;
 using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
@@ -22,6 +23,9 @@ public class TenantOwnershipTests
         [
             typeof(ApplyRun),
             typeof(ApplyScreenshot),
+
+            // F1.3: a job runs for the one tenant whose work it is; the worker's queue reads past the filter by name.
+            typeof(BackgroundJob),
             typeof(CandidateProfile),
             typeof(CvDocument),
             typeof(Cycle),

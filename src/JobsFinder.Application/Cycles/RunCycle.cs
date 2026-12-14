@@ -8,10 +8,11 @@ using Microsoft.Extensions.Logging;
 namespace JobsFinder.Application.Cycles;
 
 /// <summary>
-/// Runs the stages of a started cycle in order: Load, Apply, Record (F0.4). Apply is stored as it begins, so the page can
-/// show that the form is being filled; Record is stored together with the outcome. Every outcome of the applier ends the
-/// cycle (BR2). A run cancelled before its outcome is known stores nothing more; whoever cancelled it records the
-/// interruption. An outcome that is known is always stored, also when the stop comes after it (see
+/// Runs a cycle's stages in order: Load, Apply, Record (F0.4). Each completed stage is stored before the next one begins
+/// (F1.3-BR3): starting stores Load, Load's end stores Apply, and Record is stored together with the outcome. Every
+/// outcome of the applier ends the cycle (BR2). A run that is stopped or cut off before its outcome is known stores
+/// nothing more, so the cycle stays at the stage it was in; running the cycle again resumes it there and skips the stages
+/// it has completed (F1.3-AC1). An outcome that is known is always stored, also when the stop comes after it (see
 /// <see cref="OutcomeSaveTimeout"/>).
 /// </summary>
 public sealed partial class RunCycleHandler(
@@ -25,17 +26,29 @@ public sealed partial class RunCycleHandler(
 {
     /// <summary>
     /// How long storing a known outcome may take. It does not follow the caller's token: once the apply run is stored, a
-    /// stop must not turn its cycle into Failed(Interrupted) and leave the run without its cycle.
+    /// stop must not leave the run without its cycle, which would make a resumed cycle fill the form a second time.
     /// </summary>
     public static readonly TimeSpan OutcomeSaveTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>Starts a queued cycle, or resumes a running one from its stored stage. A finished cycle is left as it is.</summary>
     public async Task HandleAsync(Guid cycleId, CancellationToken cancellationToken)
     {
         var cycle = await cycles.GetForUpdateAsync(cycleId, cancellationToken);
-        if (cycle is not { Status: CycleStatus.Running, Stage: CycleStage.Load })
+        if (cycle is null || cycle.IsFinished)
         {
-            // Not started, already past its first stage, or finished: it is not this run's to do.
+            // Gone, or its outcome is stored already (the worker stopped before it closed the job): nothing is left to do.
             return;
+        }
+
+        if (cycle.Status == CycleStatus.Queued)
+        {
+            // The first stored stage: running, at Load, with nothing completed yet.
+            cycle.Start(timeProvider.GetUtcNow());
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        else
+        {
+            LogResumed(logger, cycle.Id, cycle.Stage);
         }
 
         await RunStagesAsync(cycle, cancellationToken);
@@ -46,25 +59,53 @@ public sealed partial class RunCycleHandler(
         LogCycle(logger, cycle.Id, cycle.JobPostingId, cycle.Status, cycle.Reason);
     }
 
+    /// <summary>
+    /// Ends a cycle whose job failed with an error that running it again would not fix, as Failed(Unexpected). A finished
+    /// or missing cycle is left as it is.
+    /// </summary>
+    public async Task FailAsync(Guid cycleId, CancellationToken cancellationToken)
+    {
+        var cycle = await cycles.GetForUpdateAsync(cycleId, cancellationToken);
+        if (cycle is null || cycle.IsFinished)
+        {
+            return;
+        }
+
+        cycle.Fail(CycleReason.Unexpected, timeProvider.GetUtcNow());
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>The stages from the cycle's stored stage on; the ones before it have completed (F1.3-BR3).</summary>
     private async Task RunStagesAsync(Cycle cycle, CancellationToken cancellationToken)
     {
-        // Load: the posting or the CV may have gone since the cycle was queued.
-        if (await postings.GetApplyTargetAsync(cycle.JobPostingId, cancellationToken) is null)
+        if (cycle.Stage == CycleStage.Load)
         {
-            cycle.Fail(CycleReason.PostingNotFound, timeProvider.GetUtcNow());
-            return;
+            // Load: the posting or the CV may have gone since the cycle was queued.
+            if (await postings.GetApplyTargetAsync(cycle.JobPostingId, cancellationToken) is null)
+            {
+                cycle.Fail(CycleReason.PostingNotFound, timeProvider.GetUtcNow());
+                return;
+            }
+
+            if (await cvs.GetActiveAsync(cancellationToken) is null)
+            {
+                cycle.Fail(CycleReason.NoProfile, timeProvider.GetUtcNow());
+                return;
+            }
+
+            // Load has completed.
+            cycle.EnterStage(CycleStage.Apply);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        if (await cvs.GetActiveAsync(cancellationToken) is null)
+        if (cycle.Stage != CycleStage.Apply)
         {
-            cycle.Fail(CycleReason.NoProfile, timeProvider.GetUtcNow());
-            return;
+            // Record is only ever stored with the outcome, so a running cycle is stored at Load or Apply.
+            throw new InvalidOperationException($"Cycle {cycle.Id} is stored running at {cycle.Stage}, which cannot be resumed.");
         }
 
-        cycle.EnterStage(CycleStage.Apply);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        // Apply: stores the run, its screenshots and (same unit of work) nothing else of the cycle's.
+        // Apply: stores the run, its screenshots and (same unit of work) nothing else of the cycle's. Run again in full
+        // when resumed: DryRun never submits, so filling the form again is safe.
         var result = await prepare.HandleAsync(new PrepareApplicationCommand(cycle.JobPostingId), cancellationToken);
         if (result.Error is { } error)
         {
@@ -77,6 +118,9 @@ public sealed partial class RunCycleHandler(
         cycle.EnterStage(CycleStage.Record);
         cycle.Complete(run.Id, run.Status, run.Reason, timeProvider.GetUtcNow());
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Cycle {CycleId} resumes at stage {Stage}")]
+    private static partial void LogResumed(ILogger logger, Guid cycleId, CycleStage stage);
 
     // Ids and outcome only: everything else about a cycle is personal data or page content.
     [LoggerMessage(Level = LogLevel.Information, Message = "Cycle {CycleId} for posting {PostingId} ended as {Status} ({Reason})")]
