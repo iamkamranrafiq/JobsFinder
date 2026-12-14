@@ -2,10 +2,12 @@ using System.Net.Http.Headers;
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Auth;
 using JobsFinder.Application.Sourcing;
+using JobsFinder.Application.Tenancy;
 using JobsFinder.Infrastructure.Identity;
 using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Cv;
 using JobsFinder.IntegrationTests.Sourcing;
+using JobsFinder.IntegrationTests.Tenancy;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -79,6 +81,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             services.RemoveAll<IJobSource>();
             services.AddSingleton<IJobSource>(JobSource);
             services.AddHostedService<TestSessionSeeder>();
+            // F1.2: requests use the caller's tenant claim; direct seeding outside a request belongs to TestUser.
+            services.RemoveAll<ITenantContext>();
+            services.AddScoped<ITenantContext, TestTenantContext>();
         });
     }
 

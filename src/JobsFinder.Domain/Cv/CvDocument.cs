@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
 using JobsFinder.Domain.Common;
+using JobsFinder.Domain.Tenants;
 
 namespace JobsFinder.Domain.Cv;
 
 /// <summary>The raw uploaded CV file (F0.1-AC6). Stored only after the CV parsed successfully.</summary>
-public sealed class CvDocument
+public sealed class CvDocument : ITenantOwned
 {
     public const int MaxSizeBytes = 5 * 1024 * 1024;
     public const int FileNameMaxLength = 255;
@@ -20,6 +21,10 @@ public sealed class CvDocument
     }
 
     public Guid Id { get; private set; }
+
+    /// <summary>The owning tenant, set by the server on first save (F1.2-BR1).</summary>
+    public Guid TenantId { get; private set; }
+
     public string FileName { get; private set; } = string.Empty;
     public string ContentType { get; private set; } = string.Empty;
     public CvFormat Format { get; private set; }

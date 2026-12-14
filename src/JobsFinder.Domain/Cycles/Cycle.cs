@@ -1,5 +1,6 @@
 using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Common;
+using JobsFinder.Domain.Tenants;
 
 namespace JobsFinder.Domain.Cycles;
 
@@ -7,7 +8,7 @@ namespace JobsFinder.Domain.Cycles;
 /// One run of the Phase 0 loop on one posting (F0.4): queued by the API, run by the worker in the background (BR1), and
 /// ended as Prepared, NeedsYou(reason) or Failed(reason) (BR2). A finished cycle never changes.
 /// </summary>
-public sealed class Cycle
+public sealed class Cycle : ITenantOwned
 {
     // Required by EF Core; real instances go through Queue.
     private Cycle()
@@ -15,6 +16,10 @@ public sealed class Cycle
     }
 
     public Guid Id { get; private set; }
+
+    /// <summary>The owning tenant, set by the server on first save (F1.2-BR1).</summary>
+    public Guid TenantId { get; private set; }
+
     public Guid JobPostingId { get; private set; }
     public CycleMode Mode { get; private set; }
     public CycleStatus Status { get; private set; }

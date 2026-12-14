@@ -4,14 +4,17 @@ using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
 using JobsFinder.Application.Sourcing;
+using JobsFinder.Application.Tenancy;
 using JobsFinder.Infrastructure.Ai;
 using JobsFinder.Infrastructure.Cv;
 using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.Infrastructure.Persistence.Repositories;
 using JobsFinder.Infrastructure.Sourcing;
+using JobsFinder.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace JobsFinder.Infrastructure;
 
@@ -21,6 +24,12 @@ public static class DependencyInjection
     {
         var connectionString = configuration.GetConnectionString("JobsFinder")
             ?? throw new InvalidOperationException("Connection string 'JobsFinder' is missing.");
+
+        // F1.2: a host with signed-in users (the API) registers its own tenant context first. Every other host starts each
+        // scope with no tenant (no tenant data visible or saved) and names the tenant explicitly for each job.
+        services.TryAddScoped<ExplicitTenantContext>();
+        services.TryAddScoped<ITenantScope>(sp => sp.GetRequiredService<ExplicitTenantContext>());
+        services.TryAddScoped<ITenantContext>(sp => sp.GetRequiredService<ExplicitTenantContext>());
 
         // No lazy loading proxies: load related data explicitly with Include or projections.
         services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));

@@ -1,5 +1,6 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Cycles;
+using JobsFinder.Application.Tenancy;
 using JobsFinder.Domain.Cycles;
 
 namespace JobsFinder.Worker;
@@ -23,7 +24,7 @@ internal sealed partial class CycleWorker(
         var swept = false;
         while (!stoppingToken.IsCancellationRequested)
         {
-            Guid? next = null;
+            StartedCycle? next = null;
             try
             {
                 // Until it has worked once: the database may not be up yet.
@@ -42,9 +43,9 @@ internal sealed partial class CycleWorker(
                 LogQueueUnavailable(logger, e);
             }
 
-            if (next is { } cycleId)
+            if (next is not null)
             {
-                await RunAsync(cycleId, stoppingToken);
+                await RunAsync(next, stoppingToken);
                 continue;
             }
 
@@ -72,40 +73,44 @@ internal sealed partial class CycleWorker(
         return true;
     }
 
-    private async Task<Guid?> TryStartNextAsync(CancellationToken stoppingToken)
+    private async Task<StartedCycle?> TryStartNextAsync(CancellationToken stoppingToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ICycleRepository>()
             .TryStartNextAsync(timeProvider.GetUtcNow(), stoppingToken);
     }
 
-    private async Task RunAsync(Guid cycleId, CancellationToken stoppingToken)
+    private async Task RunAsync(StartedCycle started, CancellationToken stoppingToken)
     {
+        var cycleId = started.Id;
         try
         {
             await using var scope = scopes.CreateAsyncScope();
+            UseTenant(scope.ServiceProvider, started.TenantId);
             await scope.ServiceProvider.GetRequiredService<RunCycleHandler>().HandleAsync(cycleId, stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             LogInterrupted(logger, cycleId);
-            await RecordFailureAsync(cycleId, CycleReason.Interrupted);
+            await RecordFailureAsync(started, CycleReason.Interrupted);
         }
         catch (Exception e)
         {
             LogUnexpected(logger, e, cycleId);
-            await RecordFailureAsync(cycleId, CycleReason.Unexpected);
+            await RecordFailureAsync(started, CycleReason.Unexpected);
         }
     }
 
     /// <summary>In a new scope, because the failed one may hold unsaved changes. Never throws.</summary>
-    private async Task RecordFailureAsync(Guid cycleId, CycleReason reason)
+    private async Task RecordFailureAsync(StartedCycle started, CycleReason reason)
     {
+        var cycleId = started.Id;
         using var timeout = new CancellationTokenSource(RecordTimeout);
         try
         {
             await using var scope = scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
+            UseTenant(services, started.TenantId);
             var cycle = await services.GetRequiredService<ICycleRepository>().GetForUpdateAsync(cycleId, timeout.Token);
             if (cycle is null || cycle.IsFinished)
             {
@@ -120,6 +125,12 @@ internal sealed partial class CycleWorker(
             LogRecordFailed(logger, e, cycleId);
         }
     }
+
+    /// <summary>
+    /// F1.2: a cycle runs for the tenant that queued it, so it sees only that tenant's CV and stores its run there.
+    /// </summary>
+    private static void UseTenant(IServiceProvider services, Guid tenantId) =>
+        services.GetRequiredService<ITenantScope>().Use(tenantId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cycle {CycleId} was interrupted because the worker is stopping")]
     private static partial void LogInterrupted(ILogger logger, Guid cycleId);

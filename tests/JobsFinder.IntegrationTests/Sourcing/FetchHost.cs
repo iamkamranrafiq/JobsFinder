@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using JobsFinder.Application.Common;
 using JobsFinder.Application.Sourcing;
+using JobsFinder.IntegrationTests.Tenancy;
 using JobsFinder.Domain.Sourcing;
 using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.Infrastructure.Sourcing;
@@ -135,7 +136,7 @@ internal sealed class FetchHost : IAsyncDisposable
     /// <summary>Uses its own context, so it also works after the host has stopped.</summary>
     public async Task<List<FetchRun>> RunsAsync()
     {
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_connectionString).Options);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_connectionString).Options, new FixedTenantContext(null));
         return await db.FetchRuns.AsNoTracking().OrderBy(r => r.StartedAt).ToListAsync();
     }
 

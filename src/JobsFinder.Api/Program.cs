@@ -1,8 +1,10 @@
 using System.Text.Json.Serialization;
+using JobsFinder.Api.Auth;
 using JobsFinder.Api.Endpoints;
 using JobsFinder.Api.ErrorHandling;
 using JobsFinder.Api.RateLimiting;
 using JobsFinder.Application;
+using JobsFinder.Application.Tenancy;
 using JobsFinder.Infrastructure;
 using JobsFinder.Infrastructure.Identity;
 using JobsFinder.Infrastructure.Persistence;
@@ -15,6 +17,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddApplication();
 builder.Services.AddAccountHandlers();
+// F1.2: the tenant comes from the signed-in user's access token. Registered before AddInfrastructure, which only adds
+// its explicit (background) tenant context when the host has none.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ITenantContext, ClaimsTenantContext>();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 // F1.1: bearer access tokens. Every endpoint requires sign-in unless it opts out with AllowAnonymous (F1.1-BR5).

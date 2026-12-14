@@ -17,10 +17,17 @@ public interface ICycleRepository
 
     /// <summary>
     /// Starts the oldest queued cycle (<see cref="Cycle.Start"/>) in one statement that only succeeds while it is still
-    /// queued. Returns its id, or null when nothing is queued.
+    /// queued. Looks across all tenants (it is the worker's queue) and returns the cycle with its tenant, so the worker
+    /// can run it for that tenant (F1.2), or null when nothing is queued.
     /// </summary>
-    Task<Guid?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken);
+    Task<StartedCycle?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
-    /// <summary>Fails every running cycle with this reason, and returns how many. For a worker that starts after a crash.</summary>
+    /// <summary>
+    /// Fails every running cycle, of every tenant, with this reason, and returns how many. For a worker that starts after
+    /// a crash.
+    /// </summary>
     Task<int> FailRunningAsync(CycleReason reason, DateTimeOffset now, CancellationToken cancellationToken);
 }
+
+/// <summary>A cycle the worker has just started, and the tenant it must run for (F1.2-BR1).</summary>
+public sealed record StartedCycle(Guid Id, Guid TenantId);

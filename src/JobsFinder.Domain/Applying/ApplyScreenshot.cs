@@ -1,4 +1,5 @@
 using JobsFinder.Domain.Common;
+using JobsFinder.Domain.Tenants;
 
 namespace JobsFinder.Domain.Applying;
 
@@ -6,7 +7,7 @@ namespace JobsFinder.Domain.Applying;
 /// A full-page picture of one filled form step (F0.3-AC1). Personal data: kept in its own table so that reading a run
 /// never loads it, and deleted together with the run.
 /// </summary>
-public sealed class ApplyScreenshot
+public sealed class ApplyScreenshot : ITenantOwned
 {
     public const int MaxSizeBytes = 5 * 1024 * 1024;
     public const int ContentTypeMaxLength = 50;
@@ -18,6 +19,10 @@ public sealed class ApplyScreenshot
     }
 
     public Guid Id { get; private set; }
+
+    /// <summary>The owning tenant, set by the server on first save (F1.2-BR1).</summary>
+    public Guid TenantId { get; private set; }
+
     public Guid ApplyRunId { get; private set; }
     public int Step { get; private set; }
     public string ContentType { get; private set; } = string.Empty;

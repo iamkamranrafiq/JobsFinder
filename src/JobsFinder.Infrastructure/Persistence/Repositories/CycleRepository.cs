@@ -50,23 +50,28 @@ internal sealed class CycleRepository(AppDbContext db) : ICycleRepository
             .Select(s => new CycleScreenshotDto(s.Content, s.ContentType))
             .FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<Guid?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task<StartedCycle?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // The queue is shared by all tenants, so these two statements deliberately look past the tenant filter (F1.2).
         var next = await db.Cycles
+            .IgnoreQueryFilters([AppDbContext.TenantFilter])
             .AsNoTracking()
             .Where(c => c.Status == CycleStatus.Queued)
             .OrderBy(c => c.CreatedAt)
             .ThenBy(c => c.Id)
-            .Select(c => (Guid?)c.Id)
+            .Select(c => new StartedCycle(c.Id, c.TenantId))
             .FirstOrDefaultAsync(cancellationToken);
-        if (next is not { } id)
+        if (next is null)
         {
             return null;
         }
 
+        var id = next.Id;
+
         // The same change as Cycle.Start, made only if nobody else has started the cycle in the meantime.
         var startedAt = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
         var started = await db.Cycles
+            .IgnoreQueryFilters([AppDbContext.TenantFilter])
             .Where(c => c.Id == id && c.Status == CycleStatus.Queued)
             .ExecuteUpdateAsync(
                 s => s
@@ -74,13 +79,14 @@ internal sealed class CycleRepository(AppDbContext db) : ICycleRepository
                     .SetProperty(c => c.Stage, CycleStage.Load)
                     .SetProperty(c => c.StartedAt, startedAt),
                 cancellationToken);
-        return started == 1 ? id : null;
+        return started == 1 ? next : null;
     }
 
     public Task<int> FailRunningAsync(CycleReason reason, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var completedAt = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
         return db.Cycles
+            .IgnoreQueryFilters([AppDbContext.TenantFilter])
             .Where(c => c.Status == CycleStatus.Running)
             .ExecuteUpdateAsync(
                 s => s

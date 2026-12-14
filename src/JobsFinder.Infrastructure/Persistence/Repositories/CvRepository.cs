@@ -33,7 +33,8 @@ internal sealed class CvRepository(AppDbContext db) : ICvRepository
 
     public async Task<CvDto?> GetActiveAsync(CancellationToken cancellationToken)
     {
-        // Phase 0 has a single user: the newest profile version across all CVs is the active one (F0.1-BR3).
+        // The newest profile version across the tenant's CVs is the active one (F0.1-BR3); the tenant filter (F1.2)
+        // keeps other users' CVs out.
         var profile = await db.CandidateProfiles
             .AsNoTracking()
             .OrderByDescending(p => p.CreatedAt)

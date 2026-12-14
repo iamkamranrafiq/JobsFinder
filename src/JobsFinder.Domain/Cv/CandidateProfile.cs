@@ -1,4 +1,5 @@
 using JobsFinder.Domain.Common;
+using JobsFinder.Domain.Tenants;
 
 namespace JobsFinder.Domain.Cv;
 
@@ -7,7 +8,7 @@ namespace JobsFinder.Domain.Cv;
 /// save by the candidate adds the next version (F0.1-AC4, BR3). Rows are never changed after insert, and the
 /// newest row across all CVs is the active profile.
 /// </summary>
-public sealed class CandidateProfile
+public sealed class CandidateProfile : ITenantOwned
 {
     public const int FirstVersion = 1;
 
@@ -17,6 +18,10 @@ public sealed class CandidateProfile
     }
 
     public Guid Id { get; private set; }
+
+    /// <summary>The owning tenant, set by the server on first save (F1.2-BR1).</summary>
+    public Guid TenantId { get; private set; }
+
     public Guid CvDocumentId { get; private set; }
     public int Version { get; private set; }
     public CandidateProfileData Data { get; private set; } = null!;

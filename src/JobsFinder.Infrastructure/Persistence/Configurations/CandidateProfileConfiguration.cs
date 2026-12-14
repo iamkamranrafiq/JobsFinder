@@ -24,5 +24,8 @@ internal sealed class CandidateProfileConfiguration : IEntityTypeConfiguration<C
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(p => new { p.CvDocumentId, p.Version }).IsUnique();
+
+        // The tenant's active profile (newest version) is read on every cycle (F1.2).
+        builder.HasIndex(p => new { p.TenantId, p.CreatedAt });
     }
 }

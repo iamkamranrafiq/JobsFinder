@@ -58,9 +58,14 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                     b.Property<int>("StepCount")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CandidateProfileId");
+
+                    b.HasIndex("TenantId");
 
                     b.HasIndex("JobPostingId", "StartedAt");
 
@@ -90,7 +95,12 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                     b.Property<int>("Step")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
 
                     b.HasIndex("ApplyRunId", "Step")
                         .IsUnique();
@@ -171,6 +181,9 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Version")
                         .HasColumnType("integer");
 
@@ -178,6 +191,8 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CvDocumentId", "Version")
                         .IsUnique();
+
+                    b.HasIndex("TenantId", "CreatedAt");
 
                     b.ToTable("candidate_profiles", (string)null);
                 });
@@ -215,12 +230,15 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("UploadedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UploadedAt");
+                    b.HasIndex("TenantId", "UploadedAt");
 
                     b.ToTable("cv_documents", (string)null);
                 });
@@ -264,11 +282,16 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ApplyRunId");
 
                     b.HasIndex("JobPostingId");
+
+                    b.HasIndex("TenantId");
 
                     b.HasIndex("Status", "CreatedAt");
 
@@ -300,6 +323,9 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -312,9 +338,9 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PostedAt");
+                    b.HasIndex("TenantId", "PostedAt");
 
-                    b.HasIndex("Url")
+                    b.HasIndex("TenantId", "Url")
                         .IsUnique();
 
                     b.ToTable("jobs", (string)null);
@@ -596,6 +622,12 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .HasForeignKey("JobPostingId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("JobsFinder.Domain.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("JobsFinder.Domain.Applying.ApplyScreenshot", b =>
@@ -604,6 +636,12 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ApplyRunId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("JobsFinder.Domain.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
@@ -632,6 +670,21 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                         .HasForeignKey("CvDocumentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("JobsFinder.Domain.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("JobsFinder.Domain.Cv.CvDocument", b =>
+                {
+                    b.HasOne("JobsFinder.Domain.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("JobsFinder.Domain.Cycles.Cycle", b =>
@@ -644,6 +697,21 @@ namespace JobsFinder.Infrastructure.Persistence.Migrations
                     b.HasOne("JobsFinder.Domain.Sourcing.JobPosting", null)
                         .WithMany()
                         .HasForeignKey("JobPostingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("JobsFinder.Domain.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("JobsFinder.Domain.Jobs.Job", b =>
+                {
+                    b.HasOne("JobsFinder.Domain.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
