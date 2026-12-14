@@ -23,6 +23,9 @@ internal static class TenantFilterCoverage
 {
     private const string TenantIdProperty = "TenantId";
 
+    /// <summary>The context member every tenant filter reads (<c>AppDbContext.CurrentTenantId</c>, private there).</summary>
+    private const string CurrentTenantIdMember = "CurrentTenantId";
+
     public static IReadOnlyList<string> FindViolations(IModel model, IReadOnlyList<SharedEntityCategory> allowlist)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -48,7 +51,18 @@ internal static class TenantFilterCoverage
 
             if (entityType.BaseType is not null)
             {
-                // Filters live on the root of a hierarchy; the root is checked in its own right.
+                // Filters live on the root of a hierarchy, which is checked in its own right: a child of a filtered root
+                // inherits the filter, and an unfiltered root that is not shared is already reported. A child of a
+                // shared root inherits "no filter", so it is only allowed when it is itself listed by exact type.
+                var root = entityType.GetRootType();
+                if (Category(root, allowlist) is { } rootCategory && !IsListedExactly(entityType, allowlist))
+                {
+                    violations.Add(
+                        $"{entityType.DisplayName()} derives from {root.DisplayName()}, which is shared ({rootCategory.Name}), so it "
+                        + $"inherits no tenant filter. Make it a separate ITenantOwned entity, or, if it really is shared, list "
+                        + $"{entityType.DisplayName()} itself in an allowlist category with a reason.");
+                }
+
                 continue;
             }
 
@@ -115,6 +129,9 @@ internal static class TenantFilterCoverage
             || c.NamesOnly.Contains(entityType.ClrType.Name, StringComparer.Ordinal)
             || c.NamesOnly.Contains(entityType.ShortName(), StringComparer.Ordinal));
 
+    private static bool IsListedExactly(IReadOnlyEntityType entityType, IReadOnlyList<SharedEntityCategory> allowlist) =>
+        !entityType.HasSharedClrType && allowlist.Any(c => c.Types.Contains(entityType.ClrType));
+
     private static IReadOnlyEntityType OwnerRoot(IReadOnlyEntityType entityType)
     {
         var current = entityType;
@@ -138,8 +155,9 @@ internal static class TenantFilterCoverage
     }
 
     /// <summary>
-    /// The filter body must be <c>e.TenantId == &lt;member of the DbContext&gt;</c> (either order, conversions allowed):
-    /// the entity's own tenant compared with a value read from the context per query, never a constant.
+    /// The filter body must be <c>e.TenantId == &lt;DbContext&gt;.CurrentTenantId</c> (either order, conversions
+    /// allowed): the entity's own tenant compared with the context's current tenant, read per query. Never a constant or
+    /// any other context member (a fixed "default tenant" property would pass a looser check).
     /// </summary>
     private static bool ComparesTenantIdWithContext(LambdaExpression? lambda)
     {
@@ -159,7 +177,8 @@ internal static class TenantFilterCoverage
         expression is MemberExpression { Member.Name: TenantIdProperty } member && member.Expression == entity;
 
     private static bool IsContextValue(Expression expression) =>
-        expression is MemberExpression { Expression: { } owner } && StripConvert(owner) is ConstantExpression { Value: DbContext };
+        expression is MemberExpression { Member.Name: CurrentTenantIdMember, Expression: { } owner }
+        && StripConvert(owner) is ConstantExpression { Value: DbContext };
 
     private static Expression StripConvert(Expression expression)
     {

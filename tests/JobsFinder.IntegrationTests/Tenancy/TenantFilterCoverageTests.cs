@@ -1,8 +1,4 @@
-using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Auth;
-using JobsFinder.Domain.Cv;
-using JobsFinder.Domain.Cycles;
-using JobsFinder.Domain.Jobs;
 using JobsFinder.Domain.Sourcing;
 using JobsFinder.Domain.Tenants;
 using JobsFinder.Infrastructure.Identity;
@@ -51,8 +47,15 @@ public sealed class TenantFilterCoverageTests
             []),
     ];
 
-    private static readonly Type[] TenantScoped =
-        [typeof(Job), typeof(CvDocument), typeof(CandidateProfile), typeof(Cycle), typeof(ApplyRun), typeof(ApplyScreenshot)];
+    /// <summary>Every tenant-scoped entity type, taken from the model itself (root, not owned, not shared).</summary>
+    private static List<Type> TenantScopedTypes(IModel model)
+    {
+        var shared = Allowlist.SelectMany(c => c.Types).ToHashSet();
+        return model.GetEntityTypes()
+            .Where(e => e.BaseType is null && !e.IsOwned() && !e.HasSharedClrType && !shared.Contains(e.ClrType))
+            .Select(e => e.ClrType)
+            .ToList();
+    }
 
     private static AppDbContext ModelOnlyDb(Guid? tenantId) => new(
         new DbContextOptionsBuilder<AppDbContext>().UseNpgsql("Host=model-only").Options,
@@ -78,7 +81,9 @@ public sealed class TenantFilterCoverageTests
     public void TenantFilters_CompareTenantIdWithTheCurrentContextsTenant_F1_2_AC4()
     {
         var model = AppModel();
-        foreach (var type in TenantScoped)
+        var tenantScoped = TenantScopedTypes(model);
+        Assert.NotEmpty(tenantScoped);
+        foreach (var type in tenantScoped)
         {
             var entityType = model.FindEntityType(type);
             Assert.NotNull(entityType);
@@ -90,7 +95,7 @@ public sealed class TenantFilterCoverageTests
         var tenantB = Guid.NewGuid();
         using var dbA = ModelOnlyDb(tenantA);
         using var dbB = ModelOnlyDb(tenantB);
-        foreach (var type in TenantScoped)
+        foreach (var type in tenantScoped)
         {
             var sqlA = QueryString(dbA, type);
             var sqlB = QueryString(dbB, type);
@@ -151,6 +156,7 @@ public sealed class TenantFilterCoverageTests
     [Trait("REQ", "F1.2-AC4")]
     [InlineData(AuditScenario.FilterOnOtherProperty, "does not compare TenantId")]
     [InlineData(AuditScenario.FilterOnConstantTenant, "does not compare TenantId")]
+    [InlineData(AuditScenario.FilterOnOtherContextMember, "does not compare TenantId")]
     [InlineData(AuditScenario.AnonymousFilter, "no query filter named 'Tenant'")]
     [InlineData(AuditScenario.FilterWithOtherName, "no query filter named 'Tenant'")]
     [InlineData(AuditScenario.NullableTenantId, "no required Guid TenantId")]
@@ -194,6 +200,31 @@ public sealed class TenantFilterCoverageTests
         Assert.Contains("is shared (SharedBusinessTypes) but has a tenant filter", violation, StringComparison.Ordinal);
     }
 
+    [Fact]
+    [Trait("REQ", "F1.2-AC4")]
+    public void Audit_FlagsADerivedTypeOfASharedRoot_UnlessListedItself_F1_2_AC4()
+    {
+        SharedEntityCategory sharedRoot = new("IdentityTables", "test", [typeof(AuditBaseRecord)], []);
+
+        var violation = Assert.Single(TenantFilterCoverage.FindViolations(AuditModel(AuditScenario.DerivedOfUnfilteredRoot), [sharedRoot]));
+        Assert.Contains(
+            $"{nameof(AuditDerivedRecord)} derives from {nameof(AuditBaseRecord)}, which is shared (IdentityTables)",
+            violation,
+            StringComparison.Ordinal);
+
+        // Listing the child by its exact type is the deliberate way to share it too.
+        SharedEntityCategory sharedBoth = new("IdentityTables", "test", [typeof(AuditBaseRecord), typeof(AuditDerivedRecord)], []);
+        Assert.Empty(TenantFilterCoverage.FindViolations(AuditModel(AuditScenario.DerivedOfUnfilteredRoot), [sharedBoth]));
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.2-AC4")]
+    public void Audit_AcceptsADerivedTypeOfAFilteredRoot_F1_2_AC4()
+    {
+        // The child inherits the root's tenant filter (EF only allows filters on the root).
+        Assert.Empty(TenantFilterCoverage.FindViolations(AuditModel(AuditScenario.DerivedOfFilteredRoot), []));
+    }
+
     private static string QueryString(AppDbContext db, Type type) =>
         ((IQueryable<object>)typeof(DbContext).GetMethod(nameof(DbContext.Set), Type.EmptyTypes)!
             .MakeGenericMethod(type).Invoke(db, null)!).ToQueryString();
@@ -210,12 +241,15 @@ public sealed class TenantFilterCoverageTests
         Unfiltered,
         FilterOnOtherProperty,
         FilterOnConstantTenant,
+        FilterOnOtherContextMember,
         AnonymousFilter,
         FilterWithOtherName,
         NullableTenantId,
         OwnedByFiltered,
         OwnedByUnfiltered,
         ManyToMany,
+        DerivedOfUnfilteredRoot,
+        DerivedOfFilteredRoot,
     }
 
     /// <summary>A tiny model per scenario, filtered the same way AppDbContext filters (a context property, read per query).</summary>
@@ -224,6 +258,9 @@ public sealed class TenantFilterCoverageTests
         public AuditScenario Scenario { get; } = scenario;
 
         private Guid? CurrentTenantId { get; }
+
+        /// <summary>A context member that is not the current tenant (e.g. a fixed default); filtering on it must fail.</summary>
+        private Guid? DefaultTenantId { get; } = Guid.Empty;
 
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) => optionsBuilder
             .UseNpgsql("Host=model-only")
@@ -244,6 +281,9 @@ public sealed class TenantFilterCoverageTests
                     break;
                 case AuditScenario.FilterOnConstantTenant:
                     modelBuilder.Entity<AuditNote>().HasQueryFilter(AppDbContext.TenantFilter, e => e.TenantId == Guid.Empty);
+                    break;
+                case AuditScenario.FilterOnOtherContextMember:
+                    modelBuilder.Entity<AuditNote>().HasQueryFilter(AppDbContext.TenantFilter, e => e.TenantId == DefaultTenantId);
                     break;
                 case AuditScenario.AnonymousFilter:
                     modelBuilder.Entity<AuditNote>().HasQueryFilter(e => e.TenantId == CurrentTenantId);
@@ -272,6 +312,15 @@ public sealed class TenantFilterCoverageTests
                         b.HasQueryFilter(AppDbContext.TenantFilter, e => e.TenantId == CurrentTenantId);
                     });
                     modelBuilder.Entity<AuditTag>().HasQueryFilter(AppDbContext.TenantFilter, e => e.TenantId == CurrentTenantId);
+                    break;
+                case AuditScenario.DerivedOfUnfilteredRoot:
+                    modelBuilder.Entity<AuditBaseRecord>();
+                    modelBuilder.Entity<AuditDerivedRecord>();
+                    break;
+                case AuditScenario.DerivedOfFilteredRoot:
+                    modelBuilder.Entity<AuditBaseRecord>()
+                        .HasQueryFilter(AppDbContext.TenantFilter, e => e.TenantId == CurrentTenantId);
+                    modelBuilder.Entity<AuditDerivedRecord>();
                     break;
                 default:
                     throw new InvalidOperationException($"Unknown scenario {Scenario}.");
@@ -311,6 +360,19 @@ public sealed class TenantFilterCoverageTests
         public Guid TenantId { get; set; }
 
         public List<AuditTaggedNote> Notes { get; } = [];
+    }
+
+    /// <summary>A non-sealed root, like Identity's token/claim/login types, and a TPH child of it.</summary>
+    private class AuditBaseRecord
+    {
+        public Guid Id { get; set; }
+
+        public Guid TenantId { get; set; }
+    }
+
+    private sealed class AuditDerivedRecord : AuditBaseRecord
+    {
+        public string Secret { get; set; } = "";
     }
 
     private sealed class AuditNullableNote
