@@ -118,9 +118,9 @@ test.describe('JF-12 DryRun page (real stack)', () => {
     await expect(page.getByTestId('cycle-status')).toBeVisible();
 
     const runId = psql(
-      `INSERT INTO apply_runs ("Id","JobPostingId","CandidateProfileId","Status","Reason","StartedAt","CompletedAt","StepCount","CvAttached","Fields") ` +
-        `SELECT gen_random_uuid(),'${postingId}',(SELECT "Id" FROM candidate_profiles ORDER BY "CreatedAt" DESC LIMIT 1),'NeedsYou','Captcha',now(),now(),1,true,` +
-        `'[{"step":1,"label":"<img src=x onerror=window.__qaxss=1>Llamas?","required":true,"outcome":"NeedsHuman","evidence":null,"reason":"NoEvidence"}]'::jsonb RETURNING "Id";`,
+      `INSERT INTO apply_runs ("Id","TenantId","JobPostingId","CandidateProfileId","Status","Reason","StartedAt","CompletedAt","StepCount","CvAttached","Fields") ` +
+        `SELECT gen_random_uuid(),c."TenantId",'${postingId}',(SELECT "Id" FROM candidate_profiles WHERE "TenantId"=c."TenantId" ORDER BY "CreatedAt" DESC LIMIT 1),'NeedsYou','Captcha',now(),now(),1,true,` +
+        `'[{"step":1,"label":"<img src=x onerror=window.__qaxss=1>Llamas?","required":true,"outcome":"NeedsHuman","evidence":null,"reason":"NoEvidence"}]'::jsonb FROM cycles c WHERE c."Id"='${id}' RETURNING "Id";`,
     ).split('\n')[0];
     psql(`UPDATE cycles SET "Status"='NeedsYou',"Stage"='Record',"Reason"='Captcha',"ApplyRunId"='${runId}',"StartedAt"=now(),"CompletedAt"=now() WHERE "Id"='${id}';`);
 
@@ -142,11 +142,11 @@ test.describe('JF-12 DryRun page (real stack)', () => {
     const id = (await (await posted).json()).id as string;
 
     const runId = psql(
-      `INSERT INTO apply_runs ("Id","JobPostingId","CandidateProfileId","Status","Reason","StartedAt","CompletedAt","StepCount","CvAttached","Fields") ` +
-        `SELECT gen_random_uuid(),'${postingId}',(SELECT "Id" FROM candidate_profiles ORDER BY "CreatedAt" DESC LIMIT 1),'Prepared',NULL,now(),now(),1,true,'[]'::jsonb RETURNING "Id";`,
+      `INSERT INTO apply_runs ("Id","TenantId","JobPostingId","CandidateProfileId","Status","Reason","StartedAt","CompletedAt","StepCount","CvAttached","Fields") ` +
+        `SELECT gen_random_uuid(),c."TenantId",'${postingId}',(SELECT "Id" FROM candidate_profiles WHERE "TenantId"=c."TenantId" ORDER BY "CreatedAt" DESC LIMIT 1),'Prepared',NULL,now(),now(),1,true,'[]'::jsonb FROM cycles c WHERE c."Id"='${id}' RETURNING "Id";`,
     ).split('\n')[0];
     psql(
-      `INSERT INTO apply_screenshots ("Id","ApplyRunId","Step","ContentType","SizeBytes","Content") VALUES (gen_random_uuid(),'${runId}',1,'image/jpeg',${Buffer.from(TINY_JPEG, 'base64').length},decode('${TINY_JPEG}','base64'));`,
+      `INSERT INTO apply_screenshots ("Id","TenantId","ApplyRunId","Step","ContentType","SizeBytes","Content") SELECT gen_random_uuid(),r."TenantId",r."Id",1,'image/jpeg',${Buffer.from(TINY_JPEG, 'base64').length},decode('${TINY_JPEG}','base64') FROM apply_runs r WHERE r."Id"='${runId}';`,
     );
     psql(`UPDATE cycles SET "Status"='Prepared',"Stage"='Record',"Reason"=NULL,"ApplyRunId"='${runId}',"StartedAt"=now(),"CompletedAt"=now() WHERE "Id"='${id}';`);
 
