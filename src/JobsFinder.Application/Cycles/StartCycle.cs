@@ -1,6 +1,7 @@
 using FluentValidation;
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
+using JobsFinder.Application.BackgroundJobs;
 using JobsFinder.Application.Common;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Sourcing;
@@ -17,13 +18,14 @@ public sealed class StartCycleValidator : AbstractValidator<StartCycleCommand>
 }
 
 /// <summary>
-/// Queues a DryRun cycle and returns at once (F0.4-BR1). Nothing runs here: the worker, a separate host with a browser,
-/// takes the cycle from the queue.
+/// Queues a DryRun cycle and returns at once (F0.4-BR1). Nothing runs here: the cycle and the background job that runs
+/// it are stored in one save (F1.3), and the worker, a separate host with a browser, takes the job from the queue.
 /// </summary>
 public sealed class StartCycleHandler(
     IJobPostingRepository postings,
     ICvRepository cvs,
     ICycleRepository cycles,
+    IBackgroundJobRepository jobs,
     IUnitOfWork unitOfWork,
     IValidator<StartCycleCommand> validator,
     TimeProvider timeProvider)
@@ -46,8 +48,10 @@ public sealed class StartCycleHandler(
             return ApplyErrors.NoProfile;
         }
 
-        var cycle = Cycle.Queue(command.JobPostingId, timeProvider.GetUtcNow());
+        var now = timeProvider.GetUtcNow();
+        var cycle = Cycle.Queue(command.JobPostingId, now);
         cycles.Add(cycle);
+        jobs.Add(CycleJob.For(cycle.Id, now));
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         return cycle.ToDto();

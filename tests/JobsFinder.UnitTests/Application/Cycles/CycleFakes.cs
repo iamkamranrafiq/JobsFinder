@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Domain.Cycles;
@@ -8,30 +9,21 @@ internal sealed class FakeCycleRepository : ICycleRepository
 {
     public List<Cycle> Cycles { get; } = [];
 
+    /// <summary>Thrown by the next loads of a cycle to change, one per load; e.g. while the database is down.</summary>
+    public ConcurrentQueue<Exception> LoadFailures { get; } = new();
+
     public void Add(Cycle cycle) => Cycles.Add(cycle);
 
     public Task<Cycle?> GetForUpdateAsync(Guid id, CancellationToken cancellationToken) =>
-        Task.FromResult(Cycles.SingleOrDefault(c => c.Id == id));
+        LoadFailures.TryDequeue(out var failure)
+            ? Task.FromException<Cycle?>(failure)
+            : Task.FromResult(Cycles.SingleOrDefault(c => c.Id == id));
 
     public Task<CycleDto?> GetAsync(Guid id, CancellationToken cancellationToken) =>
         Task.FromResult(Cycles.SingleOrDefault(c => c.Id == id)?.ToDto());
 
     public Task<CycleScreenshotDto?> GetScreenshotAsync(Guid id, int step, CancellationToken cancellationToken) =>
         Task.FromResult<CycleScreenshotDto?>(null);
-
-    public Task<StartedCycle?> TryStartNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        var next = Cycles.Where(c => c.Status == CycleStatus.Queued).OrderBy(c => c.CreatedAt).FirstOrDefault();
-        next?.Start(now);
-        return Task.FromResult(next is null ? null : new StartedCycle(next.Id, next.TenantId));
-    }
-
-    public Task<int> FailRunningAsync(CycleReason reason, DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        var running = Cycles.Where(c => c.Status == CycleStatus.Running).ToList();
-        running.ForEach(c => c.Fail(reason, now));
-        return Task.FromResult(running.Count);
-    }
 }
 
 /// <summary>Notes the status and stage of every cycle at each save, so tests see what the page could have seen.</summary>

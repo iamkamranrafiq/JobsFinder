@@ -21,7 +21,10 @@ public enum CycleReason
     Captcha = 10,
     LoginWall = 11,
 
-    /// <summary>The worker stopped while the cycle was running (F0.4 edge case). Resuming is F1.3.</summary>
+    /// <summary>
+    /// The worker stopped while the cycle was running (F0.4 edge case). No longer given since F1.3: an interrupted cycle
+    /// is resumed from its stored stage (F1.3-AC1). Kept for cycles stored before that.
+    /// </summary>
     Interrupted = 100,
 
     /// <summary>The cycle ended with an unexpected error; the log has the details.</summary>

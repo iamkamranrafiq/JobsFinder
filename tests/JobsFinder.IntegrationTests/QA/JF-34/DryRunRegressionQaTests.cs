@@ -183,8 +183,11 @@ public sealed class DryRunRegressionQaTests(ApiFactory factory)
 
     [Fact]
     [Trait("REQ", "F1.4-AC3")]
-    public async Task JF34_TC10_CycleLeftRunningByACrash_FailedInterruptedWhenWorkerStarts()
+    [Trait("REQ", "F1.3-AC1")]
+    public async Task JF34_TC10_CycleLeftRunningByACrash_ResumedToAnOutcomeWhenWorkerStarts()
     {
+        // F1.3 replaced the F0.4 edge case: a crash leaves the cycle and its job running, and the next worker resumes it
+        // instead of failing it as Interrupted.
         var now = TimeProvider.System.GetUtcNow();
         Guid id;
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -194,8 +197,11 @@ public sealed class DryRunRegressionQaTests(ApiFactory factory)
             var posting = JobPosting.Create("test", key, "Acme", $"QA34 {key}", null, false, $"d {key}", $"https://example.com/jobs/{key}", null, now);
             var cycle = Cycle.Queue(posting.Id, now);
             cycle.Start(now);
+            var job = CycleJob.For(cycle.Id, now);
+            job.Start(now);
             db.Add(posting);
             db.Add(cycle);
+            db.Add(job);
             id = cycle.Id;
             await db.SaveChangesAsync();
         }
@@ -203,8 +209,8 @@ public sealed class DryRunRegressionQaTests(ApiFactory factory)
         await using var host = await WorkerHost.StartAsync(factory, Poll);
         var done = await CycleSupport.WaitUntilFinishedAsync(factory.CreateClient(), id, TimeSpan.FromSeconds(30));
 
-        Assert.Equal(CycleStatus.Failed, done.Status);
-        Assert.Equal(CycleReason.Interrupted, done.Reason);
+        Assert.NotEqual(CycleReason.Interrupted, done.Reason);
+        Assert.NotNull(done.CompletedAt);
     }
 
     [Fact]

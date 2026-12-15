@@ -1,5 +1,6 @@
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
+using JobsFinder.Application.BackgroundJobs;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Sourcing;
@@ -22,6 +23,7 @@ public sealed class WorkerCompositionTests
 
     [Fact]
     [Trait("REQ", "F1.4-AC3")]
+    [Trait("REQ", "F1.3-AC1")]
     public async Task AddDryRunWorker_ResolvesTheDryRunOnThePhaseZeroAdapters_F1_4_AC3()
     {
         var builder = WorkerHost.CreateBuilder(UnreachableDatabase);
@@ -46,7 +48,12 @@ public sealed class WorkerCompositionTests
         Assert.IsType<ApplyRunRepository>(services.GetRequiredService<IApplyRunRepository>());
         Assert.IsType<AppDbContext>(services.GetRequiredService<IUnitOfWork>());
 
-        // The worker that takes queued cycles from the database runs in this host.
+        // F1.3: the durable job queue, the processor that runs it, and how it tells a lost database from a failed job.
+        Assert.IsType<BackgroundJobRepository>(services.GetRequiredService<IBackgroundJobRepository>());
+        Assert.NotNull(services.GetRequiredService<BackgroundJobProcessor>());
+        Assert.IsType<NpgsqlTransientFailureDetector>(services.GetRequiredService<ITransientFailureDetector>());
+
+        // The worker that takes queued jobs from the database runs in this host.
         Assert.Contains(
             services.GetServices<IHostedService>(),
             hosted => hosted.GetType().FullName == "JobsFinder.Worker.CycleWorker");

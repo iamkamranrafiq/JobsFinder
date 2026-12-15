@@ -2,6 +2,7 @@ using FluentValidation;
 using JobsFinder.Application.Agent;
 using JobsFinder.Application.Applying;
 using JobsFinder.Application.Auth;
+using JobsFinder.Application.BackgroundJobs;
 using JobsFinder.Application.Cv;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Application.Jobs;
@@ -77,6 +78,18 @@ public static class DependencyInjection
         services.AddSingleton(new ApplySettings());
         services.AddScoped<PrepareApplicationHandler>();
         services.AddScoped<RunCycleHandler>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// The worker side of the durable job queue (F1.3). Separate from <see cref="AddApplication"/> because only a worker
+    /// runs jobs; it runs cycle jobs, so it also needs <see cref="AddApplyPreparation"/>, and Infrastructure's queue and
+    /// <see cref="Abstractions.ITransientFailureDetector"/>.
+    /// </summary>
+    public static IServiceCollection AddBackgroundJobProcessing(this IServiceCollection services)
+    {
+        services.AddSingleton<BackgroundJobProcessor>();
 
         return services;
     }

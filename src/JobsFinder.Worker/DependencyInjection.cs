@@ -26,10 +26,12 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// The worker that runs queued cycles. Needs <c>AddApplyPreparation()</c> and a browser (<c>AddBrowserAutomation()</c>).
+    /// The worker that runs the job queue, so far cycle jobs (F1.3). Needs <c>AddApplyPreparation()</c>, a browser
+    /// (<c>AddBrowserAutomation()</c>) and Infrastructure's queue.
     /// </summary>
     public static IServiceCollection AddCycleWorker(this IServiceCollection services, CycleWorkerSettings? settings = null)
     {
+        services.AddBackgroundJobProcessing();
         services.AddSingleton(settings ?? new CycleWorkerSettings());
         services.AddHostedService<CycleWorker>();
 
@@ -40,6 +42,12 @@ public static class DependencyInjection
 /// <summary>Not bound from configuration. Tests shorten the poll interval.</summary>
 public sealed class CycleWorkerSettings
 {
-    /// <summary>How long the worker waits before it looks for a queued cycle again.</summary>
+    /// <summary>
+    /// How long an idle worker waits before it looks for a queued job again; keeps enqueue-to-start well under the 5 s of
+    /// the F1.3 NFR. Also the first wait after the database fails.
+    /// </summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>The longest wait between two tries while the database is unavailable (F1.3 edge case).</summary>
+    public TimeSpan MaxBackoff { get; init; } = TimeSpan.FromSeconds(30);
 }

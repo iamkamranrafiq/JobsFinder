@@ -3,6 +3,7 @@ using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Tenancy;
 using JobsFinder.Domain.Applying;
 using JobsFinder.Domain.Auth;
+using JobsFinder.Domain.BackgroundJobs;
 using JobsFinder.Domain.Cv;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
@@ -20,7 +21,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
 {
     /// <summary>
     /// The name of the query filter on every <see cref="ITenantOwned"/> entity (F1.2). Only cross-tenant system work (the
-    /// worker's queue) may switch it off, by name.
+    /// worker's job queue) may switch it off, by name.
     /// </summary>
     public const string TenantFilter = "Tenant";
 
@@ -48,6 +49,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<ApplyScreenshot> ApplyScreenshots => Set<ApplyScreenshot>();
 
     public DbSet<Cycle> Cycles => Set<Cycle>();
+
+    public DbSet<BackgroundJob> BackgroundJobs => Set<BackgroundJob>();
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
 

@@ -1,4 +1,7 @@
+using JobsFinder.Application.Abstractions;
+using JobsFinder.Application.BackgroundJobs;
 using JobsFinder.Application.Tenancy;
+using JobsFinder.Domain.BackgroundJobs;
 using JobsFinder.Domain.Cycles;
 using JobsFinder.Domain.Jobs;
 using JobsFinder.Infrastructure.Persistence;
@@ -69,6 +72,29 @@ public sealed class BackgroundTenantGuardTests
             CancellationToken.None);
 
         Assert.Contains(tenant.ToString(), sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.2-BR3")]
+    [Trait("REQ", "F1.3-AC1")]
+    public async Task BackgroundJobRepository_WithoutTenant_NeverAsksForATenant_F1_2_BR3()
+    {
+        // The worker claims, puts back and closes jobs of every tenant with no tenant named. Each statement gets as far as
+        // the (unreachable) database: none of them stops at the tenant guard.
+        using var host = BuildWorkerHost();
+        await using var scope = host.Services.CreateAsyncScope();
+        var jobs = scope.ServiceProvider.GetRequiredService<IBackgroundJobRepository>();
+        var transient = host.Services.GetRequiredService<ITransientFailureDetector>();
+
+        Exception[] failures =
+        [
+            await Assert.ThrowsAnyAsync<Exception>(() => jobs.TryClaimNextAsync(DateTimeOffset.UtcNow, CancellationToken.None)),
+            await Assert.ThrowsAnyAsync<Exception>(() => jobs.RequeueRunningAsync(CancellationToken.None)),
+            await Assert.ThrowsAnyAsync<Exception>(() => jobs.FinishAsync(Guid.NewGuid(), BackgroundJobState.Succeeded, DateTimeOffset.UtcNow, CancellationToken.None)),
+        ];
+
+        Assert.All(failures, e => Assert.IsNotType<MissingTenantContextException>(e));
+        Assert.All(failures, e => Assert.True(transient.IsTransient(e), $"Not a connection failure: {e}"));
     }
 
     private static IHost BuildWorkerHost()

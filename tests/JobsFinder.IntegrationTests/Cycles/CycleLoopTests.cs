@@ -4,8 +4,8 @@ using System.Net.Http.Json;
 using JobsFinder.Application.Cycles;
 using JobsFinder.BrowserAutomation;
 using JobsFinder.Domain.Applying;
+using JobsFinder.Domain.BackgroundJobs;
 using JobsFinder.Domain.Cycles;
-using JobsFinder.Domain.Sourcing;
 using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Applying;
 using JobsFinder.Worker;
@@ -94,59 +94,91 @@ public sealed class CycleLoopTests(ApiFactory factory)
     public async Task PostRun_PageStillLoading_Returns202AtOnceWhileTheWorkerRuns_F0_4_BR1()
     {
         await using var site = await FixtureSite.StartAsync();
-        await using var host = await HangingHostAsync(site);
-        var client = host.CreateClient();
-        var postingId = await host.SeedAsync(FixtureSite.Host + "/hang");
-        var stopwatch = Stopwatch.StartNew();
+        Guid id = default;
+        try
+        {
+            await using var host = await HangingHostAsync(site);
+            var client = host.CreateClient();
+            var postingId = await host.SeedAsync(FixtureSite.Host + "/hang");
+            var stopwatch = Stopwatch.StartNew();
 
-        var id = await RunAsync(client, postingId);
+            id = await RunAsync(client, postingId);
 
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"POST took {stopwatch.Elapsed}.");
-        var cycle = await WaitForAsync(client, id, c => c is { Status: CycleStatus.Running, Stage: CycleStage.Apply });
-        Assert.NotNull(cycle.StartedAt);
-        Assert.Null(cycle.CompletedAt);
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"POST took {stopwatch.Elapsed}.");
+            var cycle = await WaitForAsync(client, id, c => c is { Status: CycleStatus.Running, Stage: CycleStage.Apply });
+            Assert.NotNull(cycle.StartedAt);
+            Assert.Null(cycle.CompletedAt);
+        }
+        finally
+        {
+            // The page never answers, so this cycle is left running on purpose; no later test's worker may resume it.
+            if (id != default)
+            {
+                await CycleSupport.CloseJobAsync(factory, id);
+            }
+        }
     }
 
     [Fact]
-    [Trait("REQ", "F0.4-EDGE")]
-    public async Task WorkerStops_DuringARun_CycleIsFailedInterrupted_F0_4_EDGE()
+    [Trait("REQ", "F1.3-AC1")]
+    [Trait("REQ", "F1.3-BR3")]
+    public async Task WorkerStops_DuringApply_NextWorkerResumesApplyAndCompletes_F1_3_AC1()
     {
-        Guid id;
         await using var site = await FixtureSite.StartAsync();
+        site.Hanging[ApplyHost.JobPath] = true;
+        Guid id;
         await using (var host = await HangingHostAsync(site))
         {
             var client = host.CreateClient();
-            id = await RunAsync(client, await host.SeedAsync(FixtureSite.Host + "/hang"));
+            id = await RunAsync(client, await host.SeedAsync(FixtureSite.Host + ApplyHost.JobPath));
             await WaitForAsync(client, id, c => c is { Status: CycleStatus.Running, Stage: CycleStage.Apply });
         }
 
-        var stored = await StoredAsync(id);
-        Assert.Equal((CycleStatus.Failed, (CycleReason?)CycleReason.Interrupted), (stored.Status, stored.Reason));
-        Assert.NotNull(stored.CompletedAt);
+        // The stop stored nothing more (no Failed(Interrupted)): Load completed, Apply did not, and the job is still Running.
+        var stopped = await StoredAsync(id);
+        Assert.Equal((CycleStatus.Running, CycleStage.Apply, (CycleReason?)null), (stopped.Status, stopped.Stage, stopped.Reason));
+        Assert.Null(stopped.CompletedAt);
+        Assert.Equal(BackgroundJobState.Running, (await CycleSupport.JobOfAsync(factory, id)).State);
+
+        // The worker restarts, and this time the page answers.
+        site.Hanging.TryRemove(ApplyHost.JobPath, out _);
+        site.Pages[ApplyHost.JobPath] = FixturePages.NewBoard();
+        await using (var host = await HangingHostAsync(site))
+        {
+            var cycle = await CycleSupport.WaitUntilFinishedAsync(host.CreateClient(), id, ThreeMinutes);
+
+            Assert.Equal((CycleStatus.Prepared, (CycleReason?)null, CycleStage.Record), (cycle.Status, cycle.Reason, cycle.Stage));
+            Assert.Equal(stopped.StartedAt, cycle.StartedAt);
+            Assert.NotNull(cycle.ApplyRunId);
+            Assert.Single(cycle.ScreenshotSteps);
+        }
+
+        Assert.Equal(BackgroundJobState.Succeeded, (await CycleSupport.JobOfAsync(factory, id)).State);
     }
 
     [Fact]
-    [Trait("REQ", "F0.4-EDGE")]
-    public async Task WorkerStarts_WithACycleStillRunning_MarksItFailedInterrupted_F0_4_EDGE()
+    [Trait("REQ", "F1.3-AC1")]
+    [Trait("REQ", "F1.3-BR3")]
+    public async Task WorkerStarts_AfterAKillDuringLoad_ResumesFromLoadAndCompletes_F1_3_AC1()
     {
-        // As a crash leaves it: running, with nobody running it.
-        var now = TimeProvider.System.GetUtcNow();
-        var key = Guid.NewGuid().ToString("N");
-        var posting = JobPosting.Create("test", key, "Acme", $"Engineer {key}", null, false, $"Description {key}", $"https://example.com/jobs/{key}", null, now);
-        var crashed = Cycle.Queue(posting.Id, now);
-        crashed.Start(now);
-        await using (var scope = factory.Services.CreateAsyncScope())
+        Guid postingId;
+        await using (var seeding = await ApplyHost.StartAsync(factory))
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            db.Add(posting);
-            db.Add(crashed);
-            await db.SaveChangesAsync();
+            postingId = await seeding.SeedAsync(FixtureSite.Host + ApplyHost.JobPath);
         }
 
-        await using var host = await ApplyHost.StartAsync(factory, cycles: Worker);
-        var cycle = await WaitForAsync(host.CreateClient(), crashed.Id, c => c.Status != CycleStatus.Running);
+        var (cycleId, jobId, startedAt) = await CycleSupport.SeedKilledMidStageAsync(factory, postingId, CycleStage.Load);
 
-        Assert.Equal((CycleStatus.Failed, (CycleReason?)CycleReason.Interrupted), (cycle.Status, cycle.Reason));
+        // A new worker, with the page in place before it starts and puts the job back.
+        await using var host = await ApplyHost.StartAsync(factory, cycles: Worker);
+        host.Site.Pages[ApplyHost.JobPath] = FixturePages.NewBoard();
+        var cycle = await CycleSupport.WaitUntilFinishedAsync(host.CreateClient(), cycleId, ThreeMinutes);
+
+        Assert.Equal((CycleStatus.Prepared, (CycleReason?)null, CycleStage.Record), (cycle.Status, cycle.Reason, cycle.Stage));
+        Assert.Equal(startedAt, cycle.StartedAt);
+        Assert.NotNull(cycle.ApplyRunId);
+        var job = await CycleSupport.JobOfAsync(factory, cycleId);
+        Assert.Equal((jobId, BackgroundJobState.Succeeded), (job.Id, job.State));
     }
 
     /// <summary>

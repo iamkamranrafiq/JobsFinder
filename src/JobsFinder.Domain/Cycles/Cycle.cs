@@ -7,6 +7,8 @@ namespace JobsFinder.Domain.Cycles;
 /// <summary>
 /// One run of the Phase 0 loop on one posting (F0.4): queued by the API, run by the worker in the background (BR1), and
 /// ended as Prepared, NeedsYou(reason) or Failed(reason) (BR2). A finished cycle never changes.
+/// <see cref="Stage"/> is stored at every stage boundary, so while the cycle runs it is the first stage that has not
+/// completed and every stage before it has (F1.3-BR3); a stopped or crashed cycle resumes there.
 /// </summary>
 public sealed class Cycle : ITenantOwned
 {
@@ -56,7 +58,7 @@ public sealed class Cycle : ITenantOwned
         };
     }
 
-    /// <summary>The worker has taken the cycle; it starts with <see cref="CycleStage.Load"/>.</summary>
+    /// <summary>The worker has taken the cycle's job for the first time; it starts with <see cref="CycleStage.Load"/>.</summary>
     public void Start(DateTimeOffset now)
     {
         if (Status != CycleStatus.Queued)

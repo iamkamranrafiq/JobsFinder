@@ -317,8 +317,11 @@ public sealed class CycleQaTests(ApiFactory factory)
 
     [Fact]
     [Trait("REQ", "F0.4-EDGE")]
-    public async Task JF12_TC13_TwoRunningCyclesLeftByACrash_BothFailedInterruptedWhenWorkerStarts()
+    [Trait("REQ", "F1.3-AC1")]
+    public async Task JF12_TC13_TwoRunningCyclesLeftByACrash_BothResumedToAnOutcomeWhenWorkerStarts()
     {
+        // F1.3 replaced the F0.4 edge case: a crash leaves each cycle and its job running, and the next worker resumes
+        // them instead of failing them as Interrupted.
         var ids = new List<Guid>();
         var now = TimeProvider.System.GetUtcNow();
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -330,8 +333,11 @@ public sealed class CycleQaTests(ApiFactory factory)
                 var posting = JobPosting.Create("test", key, "Acme", $"QA {key}", null, false, $"d {key}", $"https://example.com/jobs/{key}", null, now);
                 var cycle = Cycle.Queue(posting.Id, now);
                 cycle.Start(now);
+                var job = CycleJob.For(cycle.Id, now);
+                job.Start(now);
                 db.Add(posting);
                 db.Add(cycle);
+                db.Add(job);
                 ids.Add(cycle.Id);
             }
 
@@ -343,7 +349,7 @@ public sealed class CycleQaTests(ApiFactory factory)
         foreach (var id in ids)
         {
             var cycle = await CycleSupport.WaitUntilFinishedAsync(client, id, TimeSpan.FromSeconds(30));
-            Assert.Equal((CycleStatus.Failed, (CycleReason?)CycleReason.Interrupted), (cycle.Status, cycle.Reason));
+            Assert.NotEqual(CycleReason.Interrupted, cycle.Reason);
             Assert.NotNull(cycle.CompletedAt);
         }
     }
