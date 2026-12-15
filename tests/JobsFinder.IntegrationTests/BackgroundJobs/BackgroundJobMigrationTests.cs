@@ -57,7 +57,10 @@ public sealed class BackgroundJobMigrationTests(ApiFactory factory)
 
             await migrator.MigrateAsync(all[index]);
 
-            var jobs = await db.BackgroundJobs.IgnoreQueryFilters([AppDbContext.TenantFilter]).AsNoTracking().ToListAsync();
+            // Only the columns this migration made: later ones (AddBackgroundJobRetries, F1.3-BR2) are not there yet.
+            var jobs = await db.BackgroundJobs.IgnoreQueryFilters([AppDbContext.TenantFilter]).AsNoTracking()
+                .Select(j => new { j.Payload, j.CreatedAt, j.Type, j.State, j.TenantId, j.StartedAt })
+                .ToListAsync();
             Assert.Equal(
                 new[] { queued, atLoad, atApply }.Select(c => (c.Id, c.CreatedAt)).OrderBy(x => x.Id),
                 jobs.Select(j => (CycleJob.ReadCycleId(j.Payload), j.CreatedAt)).OrderBy(x => x.Item1));

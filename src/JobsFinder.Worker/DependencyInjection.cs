@@ -48,6 +48,15 @@ public sealed class CycleWorkerSettings
     /// </summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>The longest wait between two tries while the database is unavailable (F1.3 edge case).</summary>
+    /// <summary>
+    /// The longest back-off: between two tries while the database is unavailable (F1.3 edge case), and before the next
+    /// attempt of a failed job (F1.3-BR2).
+    /// </summary>
     public TimeSpan MaxBackoff { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The wait before a failed job's second attempt; the third waits twice as long, never more than
+    /// <see cref="MaxBackoff"/> (F1.3-BR2). With the defaults: 10 s, then 20 s.
+    /// </summary>
+    public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(10);
 }

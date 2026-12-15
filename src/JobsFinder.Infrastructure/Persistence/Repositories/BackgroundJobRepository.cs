@@ -17,27 +17,28 @@ internal sealed class BackgroundJobRepository(AppDbContext db) : IBackgroundJobR
 
     public async Task<ClaimedJob?> TryClaimNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var due = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
         var next = await Jobs()
             .AsNoTracking()
-            .Where(j => j.State == BackgroundJobState.Queued)
+            .Where(j => j.State == BackgroundJobState.Queued && (j.NextRunAt == null || j.NextRunAt <= due))
             .OrderBy(j => j.CreatedAt)
             .ThenBy(j => j.Id)
-            .Select(j => new ClaimedJob(j.Id, j.Type, j.TenantId, j.Payload))
+            .Select(j => new ClaimedJob(j.Id, j.Type, j.TenantId, j.Payload, j.Attempts + 1, j.LastError))
             .FirstOrDefaultAsync(cancellationToken);
         if (next is null)
         {
             return null;
         }
 
-        // BackgroundJob.Start, made only if no other worker has claimed the job in the meantime.
+        // BackgroundJob.Start, made only if no other worker has claimed the job in the meantime. It counts the attempt.
         var id = next.Id;
-        var startedAt = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
         var claimed = await Jobs()
             .Where(j => j.Id == id && j.State == BackgroundJobState.Queued)
             .ExecuteUpdateAsync(
                 s => s
                     .SetProperty(j => j.State, BackgroundJobState.Running)
-                    .SetProperty(j => j.StartedAt, startedAt),
+                    .SetProperty(j => j.StartedAt, due)
+                    .SetProperty(j => j.Attempts, j => j.Attempts + 1),
                 cancellationToken);
         return claimed == 1 ? next : null;
     }
@@ -48,23 +49,61 @@ internal sealed class BackgroundJobRepository(AppDbContext db) : IBackgroundJobR
             .Where(j => j.State == BackgroundJobState.Running)
             .ExecuteUpdateAsync(s => s.SetProperty(j => j.State, BackgroundJobState.Queued), cancellationToken);
 
-    public async Task FinishAsync(Guid id, BackgroundJobState outcome, DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        if (outcome is not (BackgroundJobState.Succeeded or BackgroundJobState.Failed))
-        {
-            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "A job finishes as Succeeded or Failed.");
-        }
+    // BackgroundJob.Release: back in its old place, and the attempt the stop cut off does not count.
+    public Task ReleaseAsync(Guid id, CancellationToken cancellationToken) =>
+        Running(id).ExecuteUpdateAsync(
+            s => s
+                .SetProperty(j => j.State, BackgroundJobState.Queued)
+                .SetProperty(j => j.Attempts, j => j.Attempts > 0 ? j.Attempts - 1 : 0),
+            cancellationToken);
 
-        // BackgroundJob.Succeed / Fail.
-        var completedAt = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
-        await Jobs()
-            .Where(j => j.Id == id && j.State == BackgroundJobState.Running)
+    // BackgroundJob.Retry, only while the job has attempts left.
+    public Task RetryAsync(Guid id, string error, DateTimeOffset nextRunAt, CancellationToken cancellationToken)
+    {
+        CheckError(error);
+        var at = StoragePrecision.ToMicroseconds(nextRunAt.ToUniversalTime());
+        return Running(id)
+            .Where(j => j.Attempts < BackgroundJob.MaxAttempts)
             .ExecuteUpdateAsync(
                 s => s
-                    .SetProperty(j => j.State, outcome)
-                    .SetProperty(j => j.CompletedAt, completedAt),
+                    .SetProperty(j => j.State, BackgroundJobState.Queued)
+                    .SetProperty(j => j.LastError, error)
+                    .SetProperty(j => j.NextRunAt, at),
                 cancellationToken);
     }
+
+    // BackgroundJob.Succeed.
+    public Task SucceedAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var completedAt = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
+        return Running(id).ExecuteUpdateAsync(
+            s => s
+                .SetProperty(j => j.State, BackgroundJobState.Succeeded)
+                .SetProperty(j => j.CompletedAt, completedAt),
+            cancellationToken);
+    }
+
+    // BackgroundJob.Fail: the dead letter, with its error (F1.3-AC2).
+    public Task FailAsync(Guid id, string error, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        CheckError(error);
+        var completedAt = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
+        return Running(id).ExecuteUpdateAsync(
+            s => s
+                .SetProperty(j => j.State, BackgroundJobState.Failed)
+                .SetProperty(j => j.LastError, error)
+                .SetProperty(j => j.CompletedAt, completedAt),
+            cancellationToken);
+    }
+
+    private static void CheckError(string error)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(error);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(error.Length, BackgroundJob.MaxErrorLength, nameof(error));
+    }
+
+    private IQueryable<BackgroundJob> Running(Guid id) =>
+        Jobs().Where(j => j.Id == id && j.State == BackgroundJobState.Running);
 
     private IQueryable<BackgroundJob> Jobs() => db.BackgroundJobs.IgnoreQueryFilters([AppDbContext.TenantFilter]);
 }

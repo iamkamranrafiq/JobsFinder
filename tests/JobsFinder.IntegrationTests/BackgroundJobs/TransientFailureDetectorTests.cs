@@ -10,7 +10,8 @@ namespace JobsFinder.IntegrationTests.BackgroundJobs;
 
 /// <summary>
 /// F1.3 edge case "database unavailable": the worker defers a job only for a failure of the database that passes, and
-/// fails it for anything else. Uses the real driver against a database that cannot be reached; needs no Docker.
+/// treats anything else as an error in the work, which is retried and then dead-lettered with that error (F1.3-BR2). Uses
+/// the real driver against a database that cannot be reached; needs no Docker.
 /// </summary>
 public sealed class TransientFailureDetectorTests
 {
@@ -45,7 +46,9 @@ public sealed class TransientFailureDetectorTests
         Assert.True(_detector.IsTransient(new DbUpdateException("Save failed.", lost)));
         Assert.True(_detector.IsTransient(new InvalidOperationException("Outer.", new DbUpdateException("Save failed.", lost))));
         Assert.True(_detector.IsTransient(new AggregateException(new InvalidOperationException("Other."), lost)));
-        Assert.True(_detector.IsTransient(new TimeoutException("The command timed out.")));
+
+        // The driver's own timeouts are transient (JF-28 review N2: only those).
+        Assert.True(_detector.IsTransient(new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"))));
     }
 
     [Fact]
@@ -59,6 +62,10 @@ public sealed class TransientFailureDetectorTests
         Assert.False(_detector.IsTransient(new InvalidOperationException("A bug.")));
         Assert.False(_detector.IsTransient(new DomainException("A finished cycle cannot change.")));
         Assert.False(_detector.IsTransient(new FormatException("A cycle job payload names a cycle.")));
+
+        // A timeout that did not come from the database is an error in the work (JF-28 review N2).
+        Assert.False(_detector.IsTransient(new TimeoutException("The page did not answer.")));
+        Assert.False(_detector.IsTransient(new InvalidOperationException("Outer.", new TimeoutException("Inner."))));
     }
 
     private static AppDbContext Db(Guid? tenantId) => new(
