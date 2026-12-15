@@ -86,6 +86,11 @@ LIMIT 50;
    new cycle while the old one is open, but the page that is following the old cycle keeps **Run** disabled until that
    cycle is final. The user has to reload the page first.
 
-   Do not set a job whose cycle is `Failed(Unexpected)` back to `Queued`. Its cycle has finished, so the worker would
-   just close the job as `Succeeded` without doing anything.
+   Do not set a job whose cycle is `Failed(Unexpected)` back to `Queued`. The cycle has finished and stays as it is, and
+   the job only becomes harder to read:
+   - With `Attempts` at 3 or more, as the queue leaves it, the worker gives up on the job again without running it.
+     `Attempts` goes up by one, and `LastError` now starts with `Gave up before attempt`, which wrongly points at a
+     crash or a lost database.
+   - With `Attempts` below 3 (reset by hand, or dead-lettered before this release), the worker closes the job as
+     `Succeeded` without doing anything, and it no longer shows up as a dead letter.
 4. **Leave the row as it is.** Dead letters are the record of what failed. There is no clean-up job yet.
