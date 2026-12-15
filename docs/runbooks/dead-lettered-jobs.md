@@ -62,7 +62,7 @@ What the columns tell you:
   worker gave up, not when the last real attempt ran. The crash or outage came **before** it, possibly long before if
   the worker was down in between. Search the log backwards from `StartedAt`.
 - If it ends with `Its work could not record the failure: ...`, the job's work may still look as if it is running. For
-  a cycle, that means a cycle still `Running`. Check the cycle named in `Payload`.
+  a cycle, that means a cycle still `Queued` or `Running`. Check the cycle named in `Payload`.
 - Jobs dead-lettered before this release say `Failed before F1.3 stored job errors; see the worker log around
   CompletedAt.`
 
@@ -82,8 +82,9 @@ LIMIT 50;
    for example `{"cycleId":"..."}`.
 2. **Fix the cause.** That might be a code fix, configuration, or a broken external site or service.
 3. **Re-run the work.** For a cycle, the user starts a new cycle for the posting. The old cycle is `Failed(Unexpected)`,
-   or still `Queued` or `Running` if the job was dead-lettered at once. An old cycle that is still open does not stop the
-   user from starting a new one.
+   or still `Queued` or `Running` if the job was dead-lettered at once. The API accepts a
+   new cycle while the old one is open, but the page that is following the old cycle keeps **Run** disabled until that
+   cycle is final. The user has to reload the page first.
 
    Do not set a job whose cycle is `Failed(Unexpected)` back to `Queued`. Its cycle has finished, so the worker would
    just close the job as `Succeeded` without doing anything.
