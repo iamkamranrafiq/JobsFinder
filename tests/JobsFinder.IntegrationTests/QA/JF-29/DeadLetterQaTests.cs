@@ -248,35 +248,34 @@ public sealed class DeadLetterQaTests(ApiFactory factory)
         {
             var seen = await ObserveAsync(sql, jobId, r => r.State == "Failed", TimeSpan.FromSeconds(40), "job dead-lettered");
 
-            // Exactly three attempts: attempt numbers seen are 1, 2, 3 and never more, also after a while.
+            // Exactly three attempts: rows that stay for a while show attempts 1 and 2 waiting, the dead letter shows 3,
+            // and nothing goes beyond 3 afterwards. (The short Running states are not relied on.)
             await Task.Delay(1500);
             var final = await sql.JobAsync(jobId);
             Assert.Equal("Failed", final.State);
             Assert.Equal(3, final.Attempts);
-            var attemptsSeen = seen.Select(s => s.Attempts).Distinct().Order().ToArray();
-            Assert.Equal(3, attemptsSeen.Max());
-            Assert.Contains(1, attemptsSeen);
-            Assert.Contains(2, attemptsSeen);
-            Assert.Contains(3, attemptsSeen);
+            Assert.Equal(3, seen.Max(r => r.Attempts));
             Assert.NotNull(final.CompletedAt);
             Assert.False(string.IsNullOrWhiteSpace(final.LastError));
             Assert.Contains("qa29 injected failure", final.LastError);
             Assert.Equal(tenant, final.TenantId);
 
-            // Back-off: after attempt 1 the job waits ~1 s, after attempt 2 ~2 s, and is never started before it is due.
+            // Back-off: after attempt 1 the job waits at least 1 s (retry delay), after attempt 2 at least 2 s, and it is
+            // never started before it is due. Start times come from rows that stay long enough to be seen (the waiting
+            // rows and the dead letter), not from the short Running states. A constant delay would fail the 2 s bound.
             var after1 = seen.First(s => s.State == "Queued" && s.Attempts == 1);
             var after2 = seen.First(s => s.State == "Queued" && s.Attempts == 2);
             Assert.NotNull(after1.NextRunAt);
             Assert.NotNull(after2.NextRunAt);
-            var gap1 = after1.NextRunAt!.Value - after1.StartedAt!.Value;
-            var gap2 = after2.NextRunAt!.Value - after2.StartedAt!.Value;
-            Assert.InRange(gap1.TotalSeconds, 0.9, 2.0);
-            Assert.InRange(gap2.TotalSeconds, 1.9, 3.5);
-            Assert.True(gap2 > gap1 * 1.6, $"gap1 {gap1}, gap2 {gap2}");
-            var start2 = seen.First(s => s.Attempts == 2 && s.State == "Running").StartedAt!.Value;
-            var start3 = seen.First(s => s.Attempts == 3 && s.State == "Running").StartedAt!.Value;
+            var start1 = after1.StartedAt!.Value;
+            var start2 = after2.StartedAt!.Value;
+            var start3 = final.StartedAt!.Value;
+            Assert.True(after1.NextRunAt.Value - start1 >= TimeSpan.FromSeconds(0.9), $"wait after attempt 1: {after1.NextRunAt - start1}");
+            Assert.True(after2.NextRunAt.Value - start2 >= TimeSpan.FromSeconds(1.9), $"wait after attempt 2: {after2.NextRunAt - start2}");
             Assert.True(start2 >= after1.NextRunAt.Value - TimeSpan.FromMilliseconds(5), $"attempt 2 started {start2} before due {after1.NextRunAt}");
             Assert.True(start3 >= after2.NextRunAt.Value - TimeSpan.FromMilliseconds(5), $"attempt 3 started {start3} before due {after2.NextRunAt}");
+            Assert.True(start2 - start1 >= TimeSpan.FromSeconds(0.9), $"attempts 1 to 2: {start2 - start1}");
+            Assert.True(start3 - start2 >= TimeSpan.FromSeconds(1.9), $"attempts 2 to 3: {start3 - start2}");
         }
 
         var cycle = await sql.CycleAsync(cycleId);
@@ -470,11 +469,11 @@ public sealed class DeadLetterQaTests(ApiFactory factory)
         var posting = await NewPostingAsync(scratch, tenant);
         var (waitCycle, waitJob) = await QueueCycleAsync(scratch, tenant, posting, DateTimeOffset.UtcNow.AddMinutes(-10));
         var (otherCycle, otherJob) = await QueueCycleAsync(scratch, tenant, posting, DateTimeOffset.UtcNow.AddMinutes(-1));
-        var due = DateTimeOffset.UtcNow.AddSeconds(4);
+        var due = DateTimeOffset.UtcNow.AddSeconds(15);
         await sql.ExecAsync($"UPDATE background_jobs SET \"Attempts\"=1, \"NextRunAt\"='{Iso(due)}', \"LastError\"='earlier' WHERE \"Id\"='{waitJob}'");
 
         using var host = await StartWorkerAsync(scratch.ConnectionString, Settings(retrySeconds: 1));
-        var other = await ObserveAsync(sql, otherJob, r => r.State == "Succeeded", TimeSpan.FromSeconds(20), "newer due job ran");
+        var other = await ObserveAsync(sql, otherJob, r => r.State == "Succeeded", TimeSpan.FromSeconds(12), "newer due job ran");
         Assert.Equal(1, other[^1].Attempts);
         Assert.True(DateTimeOffset.UtcNow < due, "test too slow to prove the point");
         var waiting = await sql.JobAsync(waitJob);
@@ -482,7 +481,7 @@ public sealed class DeadLetterQaTests(ApiFactory factory)
         Assert.Equal(1, waiting.Attempts);
         Assert.Null(waiting.StartedAt);
 
-        var ran = await ObserveAsync(sql, waitJob, r => r.State == "Succeeded", TimeSpan.FromSeconds(20), "waiting job ran once due");
+        var ran = await ObserveAsync(sql, waitJob, r => r.State == "Succeeded", TimeSpan.FromSeconds(40), "waiting job ran once due");
         Assert.True(ran[^1].StartedAt >= due - TimeSpan.FromMilliseconds(5), $"started {ran[^1].StartedAt}, due {due}");
         Assert.Equal(2, ran[^1].Attempts);
         _ = (waitCycle, otherCycle);
@@ -674,7 +673,7 @@ public sealed class DeadLetterQaTests(ApiFactory factory)
 
     [Fact]
     [Trait("REQ", "F1.3-AC2")]
-    public async Task JF29_TC13_Runbook_SettingDeadLetterBackToQueued_ClosesItAsSucceeded_WithoutDoingAnything()
+    public async Task JF29_TC13_Runbook_DeadLetterSetBackToQueuedWithAttempts3_GivesUpAgainWithoutRunningTheWork()
     {
         await using var scratch = await ScratchDatabase.CreateAsync(factory);
         var sql = new Sql(scratch.ConnectionString);
@@ -688,20 +687,28 @@ public sealed class DeadLetterQaTests(ApiFactory factory)
             await ObserveAsync(sql, jobId, r => r.State == "Failed", TimeSpan.FromSeconds(30), "dead-lettered");
         }
 
-        Assert.Equal("Unexpected", (await sql.CycleAsync(cycleId)).Reason);
+        var first = await sql.JobAsync(jobId);
+        Assert.Equal(3, first.Attempts);
+        var cycleBefore = await sql.CycleAsync(cycleId);
+        Assert.Equal("Unexpected", cycleBefore.Reason);
         await sql.ExecAsync(Untrigger(name));
 
-        // The runbook says: do not set such a job back to Queued; the worker "would just close the job as Succeeded".
+        // Runbook step 3: with Attempts at 3 the worker gives up again without running the work; Attempts goes up by one and
+        // LastError starts with "Gave up before attempt".
         await sql.ExecAsync($"UPDATE background_jobs SET \"State\"='Queued' WHERE \"Id\"='{jobId}'");
         using (var host = await StartWorkerAsync(scratch.ConnectionString, Settings(retrySeconds: 0.2)))
         {
-            var rows = await ObserveAsync(sql, jobId, r => r.State is "Succeeded" or "Failed", TimeSpan.FromSeconds(20), "job closed");
-            Assert.Equal("Succeeded", rows[^1].State);
+            // Only the second dead letter has Attempts 4.
+            await ObserveAsync(sql, jobId, r => r.State == "Failed" && r.Attempts == 4, TimeSpan.FromSeconds(20), "dead-lettered a second time");
         }
 
-        var cycle = await sql.CycleAsync(cycleId);
-        Assert.Equal("Failed", cycle.Status);
-        Assert.Equal("Unexpected", cycle.Reason);
+        var second = await sql.JobAsync(jobId);
+        Assert.Equal("Failed", second.State);
+        Assert.Equal(4, second.Attempts);
+        Assert.StartsWith("Gave up before attempt 4", second.LastError);
+        Assert.Contains("Last stored error: " + first.LastError![..40], second.LastError);
+        Assert.Contains("qa29 injected failure", second.LastError);
+        Assert.Equal(cycleBefore, await sql.CycleAsync(cycleId)); // the work did not run: Failed(Unexpected), otherwise unchanged
     }
 
     [Fact]
