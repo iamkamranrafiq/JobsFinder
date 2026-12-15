@@ -96,8 +96,9 @@ LIMIT 50;
      is nothing to re-run. Go to step 4.
    - **It is `Failed(Unexpected)`**, or still `Queued` or `Running` because the job was dead-lettered at once or the
      failure could not be recorded: the user starts a new cycle for the posting. The API accepts a new cycle while the
-     old one is open, but the page that is following the old cycle keeps **Run** disabled until that cycle is final. The
-     user has to reload the page first.
+     old one is open. If **Run** is disabled, the user reloads the page first: the page keeps **Run** disabled until it
+     has seen the old cycle end, and it stops checking after three failed requests in a row, for example during an
+     outage.
 
    Do not set a job whose cycle has finished, with any outcome, back to `Queued`. The cycle stays as it is, and the job
    only becomes harder to read:
