@@ -122,6 +122,7 @@ public sealed class CycleLoopTests(ApiFactory factory)
     [Fact]
     [Trait("REQ", "F1.3-AC1")]
     [Trait("REQ", "F1.3-BR3")]
+    [Trait("REQ", "F1.3-BR2")]
     public async Task WorkerStops_DuringApply_NextWorkerResumesApplyAndCompletes_F1_3_AC1()
     {
         await using var site = await FixtureSite.StartAsync();
@@ -134,11 +135,13 @@ public sealed class CycleLoopTests(ApiFactory factory)
             await WaitForAsync(client, id, c => c is { Status: CycleStatus.Running, Stage: CycleStage.Apply });
         }
 
-        // The stop stored nothing more (no Failed(Interrupted)): Load completed, Apply did not, and the job is still Running.
+        // The stop stored nothing more on the cycle (no Failed(Interrupted)): Load completed, Apply did not. The job is back
+        // in the queue and the stop did not cost it its attempt (F1.3-BR2, JF-29: before it, the job stayed Running).
         var stopped = await StoredAsync(id);
         Assert.Equal((CycleStatus.Running, CycleStage.Apply, (CycleReason?)null), (stopped.Status, stopped.Stage, stopped.Reason));
         Assert.Null(stopped.CompletedAt);
-        Assert.Equal(BackgroundJobState.Running, (await CycleSupport.JobOfAsync(factory, id)).State);
+        var released = await CycleSupport.JobOfAsync(factory, id);
+        Assert.Equal((BackgroundJobState.Queued, 0), (released.State, released.Attempts));
 
         // The worker restarts, and this time the page answers.
         site.Hanging.TryRemove(ApplyHost.JobPath, out _);
