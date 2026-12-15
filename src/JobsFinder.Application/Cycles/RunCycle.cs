@@ -60,8 +60,8 @@ public sealed partial class RunCycleHandler(
     }
 
     /// <summary>
-    /// Ends a cycle whose job failed with an error that running it again would not fix, as Failed(Unexpected). A finished
-    /// or missing cycle is left as it is.
+    /// Ends a cycle whose job the queue gives up on, because its attempts are used up (F1.3-BR2), as Failed(Unexpected),
+    /// just before the job is dead-lettered (F1.3-AC2). A finished or missing cycle is left as it is.
     /// </summary>
     public async Task FailAsync(Guid cycleId, CancellationToken cancellationToken)
     {

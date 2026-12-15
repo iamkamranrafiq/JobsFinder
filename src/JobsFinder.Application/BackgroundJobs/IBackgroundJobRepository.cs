@@ -44,6 +44,8 @@ public interface IBackgroundJobRepository
 
 /// <summary>
 /// A job a worker has just claimed, with the tenant it must run for (F1.2-BR3), the number of the attempt this claim
-/// began and the error of the last attempt that failed, if any (F1.3-BR2).
+/// began and the error of the last attempt that failed, if any (F1.3-BR2). <paramref name="Type"/> is the type's name as
+/// stored, not a <see cref="BackgroundJobType"/>: a newer release may have queued a type this build does not know, and
+/// such a job must still be claimed, to be dead-lettered, or it would block the queue (F1.3-AC2).
 /// </summary>
-public sealed record ClaimedJob(Guid Id, BackgroundJobType Type, Guid TenantId, string Payload, int Attempt, string? LastError = null);
+public sealed record ClaimedJob(Guid Id, string Type, Guid TenantId, string Payload, int Attempt, string? LastError = null);

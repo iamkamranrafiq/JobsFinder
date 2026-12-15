@@ -38,7 +38,7 @@ public sealed class BackgroundJobRepositoryTests(ApiFactory factory)
             var first = await jobs.TryClaimNextAsync(now, CancellationToken.None);
             var second = await jobs.TryClaimNextAsync(now, CancellationToken.None);
 
-            Assert.Equal((older.Id, b.TenantId, BackgroundJobType.Cycle, 1), (first!.Id, first.TenantId, first.Type, first.Attempt));
+            Assert.Equal((older.Id, b.TenantId, nameof(BackgroundJobType.Cycle), 1), (first!.Id, first.TenantId, first.Type, first.Attempt));
             Assert.Equal(CycleJob.ReadCycleId(older.Payload), CycleJob.ReadCycleId(first.Payload));
             Assert.Equal((newer.Id, a.TenantId), (second!.Id, second.TenantId));
 

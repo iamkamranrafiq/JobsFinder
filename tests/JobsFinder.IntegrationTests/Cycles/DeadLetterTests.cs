@@ -2,8 +2,10 @@ using System.Diagnostics;
 using JobsFinder.Application.Cycles;
 using JobsFinder.Domain.BackgroundJobs;
 using JobsFinder.Domain.Cycles;
+using JobsFinder.Infrastructure.Persistence;
 using JobsFinder.IntegrationTests.Tenancy;
 using JobsFinder.Worker;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -95,6 +97,50 @@ public sealed class DeadLetterTests(ApiFactory factory)
             {
                 await CycleSupport.CloseJobAsync(factory, cycle.Id);
             }
+        }
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.3-AC2")]
+    public async Task WorkerHost_TypeThisBuildDoesNotKnow_IsDeadLetteredAtOnceAndTheNextJobRuns_F1_3_AC2()
+    {
+        // JF-29 review N1: a row a newer release queued, at the head of the queue, then a job whose cycle does not exist,
+        // so it has nothing to do and succeeds.
+        var unknown = CycleJob.For(Guid.CreateVersion7(), LongAgo);
+        var next = CycleJob.For(Guid.CreateVersion7(), LongAgo.AddMinutes(1));
+        Guid[] ids = [unknown.Id, next.Id];
+        await using var db = TenancySupport.Db(factory, ApiFactory.TestUser.TenantId);
+        db.AddRange(unknown, next);
+        await db.SaveChangesAsync();
+        try
+        {
+            await db.Database.ExecuteSqlAsync($"""UPDATE background_jobs SET "Type" = 'MadeUpType' WHERE "Id" = {unknown.Id}""");
+
+            // Read without the type: this build cannot read the made-up one as its enum.
+            var jobs = db.BackgroundJobs.AsNoTracking().Where(j => ids.Contains(j.Id)).Select(j => new { j.Id, j.State, j.Attempts, j.LastError });
+            await using (await WorkerHost.StartAsync(factory, Worker))
+            {
+                var watch = Stopwatch.StartNew();
+                while (await jobs.AnyAsync(j => j.State == BackgroundJobState.Queued || j.State == BackgroundJobState.Running))
+                {
+                    Assert.True(watch.Elapsed < TimeSpan.FromSeconds(60), "The two jobs were not finished within 60 s.");
+                    await Task.Delay(100);
+                }
+            }
+
+            var stored = await jobs.ToDictionaryAsync(j => j.Id);
+            Assert.Equal(
+                (BackgroundJobState.Failed, 1, "System.NotSupportedException: Background job type 'MadeUpType' has no handler in this worker."),
+                (stored[unknown.Id].State, stored[unknown.Id].Attempts, stored[unknown.Id].LastError));
+            Assert.Equal((BackgroundJobState.Succeeded, 1), (stored[next.Id].State, stored[next.Id].Attempts));
+
+            // The operator's query lists it too, type and all.
+            Assert.Equal("MadeUpType", Assert.Single(await OperatorListAsync(), r => r.Id == unknown.Id).Type);
+        }
+        finally
+        {
+            // Deleted, not closed: the database is shared, and no other test could read the made-up type.
+            await db.BackgroundJobs.Where(j => ids.Contains(j.Id)).ExecuteDeleteAsync();
         }
     }
 

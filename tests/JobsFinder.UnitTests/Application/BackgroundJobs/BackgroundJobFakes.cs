@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.BackgroundJobs;
 using JobsFinder.Application.Tenancy;
@@ -9,7 +10,7 @@ namespace JobsFinder.UnitTests.Application.BackgroundJobs;
 /// <summary>
 /// The job queue in memory. Every job belongs to <see cref="Tenant"/> unless <see cref="Tenants"/> says otherwise, as if
 /// the server had stamped it. The queue's own statements (claim, requeue, release, retry, succeed, fail) can be made to
-/// fail, one per call. Each makes the change of the <see cref="BackgroundJob"/> method it is named after, from the state
+/// fail, one per call, whichever comes next or one by name. Each makes the change of the <see cref="BackgroundJob"/> method it is named after, from the state
 /// that method allows, as the real statements do.
 /// </summary>
 internal sealed class FakeBackgroundJobRepository : IBackgroundJobRepository
@@ -23,11 +24,14 @@ internal sealed class FakeBackgroundJobRepository : IBackgroundJobRepository
     /// <summary>A different tenant for a job, by job id; <see cref="Guid.Empty"/> stands for "no tenant".</summary>
     public Dictionary<Guid, Guid> Tenants { get; } = [];
 
-    /// <summary>A different type for a job, by job id, as a row the code does not know could hold.</summary>
-    public Dictionary<Guid, BackgroundJobType> Types { get; } = [];
+    /// <summary>A different stored type name for a job, by job id; the claim returns it as it is, as the real one does.</summary>
+    public Dictionary<Guid, string> Types { get; } = [];
 
     /// <summary>Thrown by the next queue statements, one per statement; e.g. while the database is down.</summary>
     public ConcurrentQueue<Exception> Failures { get; } = new();
+
+    /// <summary>Thrown by the next call of one statement only, by its method name; the others go through.</summary>
+    public ConcurrentDictionary<string, Exception> StatementFailures { get; } = new();
 
     /// <summary>How many times running jobs were put back (calls that succeeded).</summary>
     public int Requeues { get; private set; }
@@ -65,7 +69,7 @@ internal sealed class FakeBackgroundJobRepository : IBackgroundJobRepository
             next?.Start(now);
             return Task.FromResult(next is null
                 ? null
-                : new ClaimedJob(next.Id, Types.GetValueOrDefault(next.Id, next.Type), TenantOf(next), next.Payload, next.Attempts, next.LastError));
+                : new ClaimedJob(next.Id, Types.GetValueOrDefault(next.Id, next.Type.ToString()), TenantOf(next), next.Payload, next.Attempts, next.LastError));
         }
     }
 
@@ -103,10 +107,11 @@ internal sealed class FakeBackgroundJobRepository : IBackgroundJobRepository
         Change(id, j => j.Fail(error, now), cancellationToken);
 
     /// <summary>Changes a running job, as the guarded statements do; a job in any other state is left as it is.</summary>
-    private Task Change(Guid id, Action<BackgroundJob> change, CancellationToken cancellationToken)
+    private Task Change(
+        Guid id, Action<BackgroundJob> change, CancellationToken cancellationToken, [CallerMemberName] string statement = "")
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfFailing();
+        ThrowIfFailing(statement);
         lock (_gate)
         {
             var job = Jobs.Single(j => j.Id == id);
@@ -121,9 +126,9 @@ internal sealed class FakeBackgroundJobRepository : IBackgroundJobRepository
 
     private Guid TenantOf(BackgroundJob job) => Tenants.TryGetValue(job.Id, out var tenant) ? tenant : Tenant;
 
-    private void ThrowIfFailing()
+    private void ThrowIfFailing([CallerMemberName] string statement = "")
     {
-        if (Failures.TryDequeue(out var failure))
+        if (Failures.TryDequeue(out var failure) || StatementFailures.TryRemove(statement, out failure))
         {
             throw failure;
         }

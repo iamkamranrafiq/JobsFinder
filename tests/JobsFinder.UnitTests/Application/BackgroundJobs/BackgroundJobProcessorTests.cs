@@ -1,3 +1,4 @@
+using System.Text;
 using FluentValidation;
 using JobsFinder.Application.Abstractions;
 using JobsFinder.Application.Applying;
@@ -372,18 +373,110 @@ public sealed class BackgroundJobProcessorTests
     [Trait("REQ", "F1.3-AC2")]
     public async Task RunAsync_UnknownJobType_IsDeadLetteredAtOnce_F1_3_AC2()
     {
-        // JF-28 review N3: one dispatch point, which refuses a type it does not know for running and for recording alike.
+        // A row a newer release queued, at the head of the queue: it is closed at once and the next job runs.
         var cycle = SeedCycle();
         var job = Enqueue(cycle);
-        _jobs.Types[job.Id] = (BackgroundJobType)99;
+        _jobs.Types[job.Id] = "MadeUpType";
+        var next = SeedCycle();
+        var nextJob = CycleJob.For(next.Id, Now.AddSeconds(1));
+        _jobs.Add(nextJob);
         var browser = CompletingBrowser();
 
-        await RunUntilIdleAsync(browser);
+        var worker = await RunUntilIdleAsync(browser);
 
         Assert.Equal((BackgroundJobState.Failed, 1), (job.State, job.Attempts));
-        Assert.Equal("System.NotSupportedException: Background job type 99 has no handler.", job.LastError);
+        Assert.Equal("System.NotSupportedException: Background job type 'MadeUpType' has no handler in this worker.", job.LastError);
         Assert.Equal(CycleStatus.Queued, cycle.Status);
+        Assert.Equal((BackgroundJobState.Succeeded, CycleStatus.Prepared), (nextJob.State, next.Status));
+        Assert.Single(browser.Opened);
+
+        // No back-off: the queue was never taken for unavailable.
+        Assert.Equal([Poll], worker.Waits);
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.3-BR2")]
+    public async Task RunAsync_DatabaseLostDuringARelease_KeepsTheJobRunningAndTheAttemptCounts_F1_3_BR2()
+    {
+        var cycle = SeedCycle();
+        var job = Enqueue(cycle);
+        _jobs.StatementFailures[nameof(IBackgroundJobRepository.ReleaseAsync)] = new DatabaseUnavailableException();
+        var hanging = new FakeBrowser(new FakeFormSession(Form.Final(Email, Cv)) { Hangs = true });
+        using (var worker = new Worker(this, hanging))
+        using (var stop = new CancellationTokenSource())
+        {
+            var running = worker.Processor.RunAsync(Poll, MaxBackoff, RetryDelay, stop.Token);
+            await WaitUntilAsync(() => hanging.Opened.Count == 1);
+            await stop.CancelAsync();
+            await running;
+        }
+
+        // As a kill leaves it: the stop could not give the attempt back.
+        Assert.Empty(_jobs.StatementFailures);
+        Assert.Equal((BackgroundJobState.Running, 1), (job.State, job.Attempts));
+        Assert.Equal((CycleStatus.Running, CycleStage.Apply), (cycle.Status, cycle.Stage));
+
+        // The next worker puts it back and resumes it.
+        await RunUntilIdleAsync(CompletingBrowser());
+
+        Assert.Equal((BackgroundJobState.Succeeded, 2), (job.State, job.Attempts));
+        Assert.Equal(CycleStatus.Prepared, cycle.Status);
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.3-BR2")]
+    public async Task RunAsync_DatabaseLostDuringARetryWrite_PutsTheJobBackAndRunsItAgain_F1_3_BR2()
+    {
+        var cycle = SeedCycle();
+        var job = Enqueue(cycle);
+        _cycles.LoadFailures.Enqueue(new InvalidOperationException("A passing bug."));
+        _jobs.StatementFailures[nameof(IBackgroundJobRepository.RetryAsync)] = new DatabaseUnavailableException();
+
+        var worker = await RunUntilIdleAsync(CompletingBrowser());
+
+        // The retry was never stored, neither its error nor its wait: the worker's own back-off (1 s) came instead of the
+        // 10 s, then a second requeue and attempt 2.
+        Assert.Empty(_jobs.StatementFailures);
+        Assert.Equal([Poll, Poll], worker.Waits);
+        Assert.Equal(2, _jobs.Requeues);
+        Assert.Equal((BackgroundJobState.Succeeded, 2), (job.State, job.Attempts));
+        Assert.Null(job.LastError);
+        Assert.Null(job.NextRunAt);
+        Assert.Equal(CycleStatus.Prepared, cycle.Status);
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.3-AC2")]
+    public async Task RunAsync_DatabaseLostDuringADeadLetterWrite_DeadLettersAtTheNextClaim_F1_3_AC2()
+    {
+        // The last attempt failed and the cycle has recorded it, but the job itself could not be closed.
+        var cycle = SeedCycle();
+        var job = Enqueue(cycle);
+        for (var i = 0; i < 3; i++)
+        {
+            _cycles.LoadFailures.Enqueue(new InvalidOperationException("A bug."));
+        }
+
+        _jobs.StatementFailures[nameof(IBackgroundJobRepository.FailAsync)] = new DatabaseUnavailableException();
+        var log = new RecordingLogger<BackgroundJobProcessor>();
+        var browser = CompletingBrowser();
+
+        await RunUntilIdleAsync(browser, log);
+
+        // Put back and claimed once more, it is given up without running; the cycle's failure is recorded only once.
+        Assert.Empty(_jobs.StatementFailures);
+        Assert.Equal(2, _jobs.Requeues);
+        Assert.Equal((BackgroundJobState.Failed, 4), (job.State, job.Attempts));
+        Assert.Equal(
+            "Gave up before attempt 4: the worker crashed or lost the database before it stored how attempt 3 ended. "
+            + "Last stored error: System.InvalidOperationException: A bug.",
+            job.LastError);
+        Assert.Equal((CycleStatus.Failed, (CycleReason?)CycleReason.Unexpected), (cycle.Status, cycle.Reason));
+        Assert.Single(_unitOfWork.Saves, s => s.Status == CycleStatus.Failed);
         Assert.Empty(browser.Opened);
+
+        // The operator is told once, when the dead letter is really stored.
+        Assert.Single(log.Entries, e => e.Level == LogLevel.Error);
     }
 
     [Fact]
@@ -492,6 +585,36 @@ public sealed class BackgroundJobProcessorTests
         var longOne = BackgroundJobProcessor.Describe(new InvalidOperationException(new string('x', BackgroundJob.MaxErrorLength * 2)));
         Assert.Equal(BackgroundJob.MaxErrorLength, longOne.Length);
         Assert.EndsWith("...", longOne, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("REQ", "F1.3-AC2")]
+    public void Describe_NulOrHalfASurrogatePair_GivesTextPostgresCanStore_F1_3_AC2()
+    {
+        Assert.Equal(
+            "System.InvalidOperationException: before after",
+            BackgroundJobProcessor.Describe(new InvalidOperationException("before\0 after\0")));
+        Assert.Equal(
+            "System.InvalidOperationException: half \uFFFD.",
+            BackgroundJobProcessor.Describe(new InvalidOperationException("half \uD83D.")));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [Trait("REQ", "F1.3-AC2")]
+    public void Describe_CutAtAnEmoji_NeverSplitsIt_F1_3_AC2(int shift)
+    {
+        // Whichever half of a pair the cut falls on: one of the two shifts puts it in the middle of an emoji.
+        var message = new string('x', shift) + string.Concat(Enumerable.Repeat("\U0001F600", BackgroundJob.MaxErrorLength));
+
+        var error = BackgroundJobProcessor.Describe(new InvalidOperationException(message));
+
+        Assert.InRange(error.Length, BackgroundJob.MaxErrorLength - 1, BackgroundJob.MaxErrorLength);
+        Assert.EndsWith("\U0001F600...", error, StringComparison.Ordinal);
+
+        // What Npgsql does with a string: strict UTF-8, which throws for half a pair.
+        Assert.NotEmpty(new UTF8Encoding(false, throwOnInvalidBytes: true).GetBytes(error));
     }
 
     private static FakeBrowser CompletingBrowser() => new(new FakeFormSession(Form.Final(Email, Cv)));

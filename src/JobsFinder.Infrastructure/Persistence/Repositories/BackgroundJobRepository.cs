@@ -17,13 +17,15 @@ internal sealed class BackgroundJobRepository(AppDbContext db) : IBackgroundJobR
 
     public async Task<ClaimedJob?> TryClaimNextAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // The type is read as the text it is stored as: reading it as the enum throws for a name this build does not know,
+        // and the row would then block the queue (see ClaimedJob).
         var due = StoragePrecision.ToMicroseconds(now.ToUniversalTime());
         var next = await Jobs()
             .AsNoTracking()
             .Where(j => j.State == BackgroundJobState.Queued && (j.NextRunAt == null || j.NextRunAt <= due))
             .OrderBy(j => j.CreatedAt)
             .ThenBy(j => j.Id)
-            .Select(j => new ClaimedJob(j.Id, j.Type, j.TenantId, j.Payload, j.Attempts + 1, j.LastError))
+            .Select(j => new ClaimedJob(j.Id, (string)(object)j.Type, j.TenantId, j.Payload, j.Attempts + 1, j.LastError))
             .FirstOrDefaultAsync(cancellationToken);
         if (next is null)
         {

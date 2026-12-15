@@ -13,8 +13,12 @@ When the queue gives up on a job, the job is **dead-lettered** (F1.3-AC2). It st
 - running it again cannot help. This covers a job without a tenant, a payload that names no work, and a job type with
   no handler. These are dead-lettered on their first attempt.
 
-Before the job is dead-lettered, its work records the failure. A cycle ends as `Failed(Unexpected)`, so the user sees
-that it failed.
+What happens to the job's cycle depends on why the job was dead-lettered:
+
+- **Attempts used up** (the first two cases): the cycle records the failure first and ends as `Failed(Unexpected)`, so
+  the user sees that it failed.
+- **Dead-lettered at once** (the last case): the cycle is not touched. It stays `Queued`, or `Running` if an earlier
+  attempt had started it, and nothing will run it any more. The user still sees it as waiting or running.
 
 A graceful stop of the worker (a deploy or restart) is not a failure. The job goes back to the queue and the attempt
 does not count. A database outage does count: the job running at the time loses that attempt and resumes once the
@@ -47,9 +51,16 @@ What the columns tell you:
 
 - `LastError` is why the queue gave up. It holds the exception type and message, plus every inner exception's, joined
   by ` ---> `. It is cut to 2000 characters. The stack trace is only in the log.
-- If the error starts with `Gave up before attempt 4`, the third attempt was cut off by a crash or a lost database
-  before its end was stored. Look in the log for crashes or outages around `StartedAt`. If an earlier attempt failed
-  with an error, that error follows as `Last stored error: ...`.
+- `Attempts` counts how often a worker claimed the job, leaving out claims that a graceful stop gave back. The work only
+  runs on attempts 1 to 3. `4` means that the worker claimed the job once more only to give up on it. A higher number
+  means that giving up was itself interrupted, for example by another outage, and was tried again. The log line counts
+  the same way (`dead-lettered after 4 attempts`).
+- If the error starts with `Gave up before attempt 4` (or a higher number), the attempt before it was cut off by a crash
+  or a lost database before its end was stored. If an earlier attempt failed with an error, that error follows as
+  `Last stored error: ...`.
+- `StartedAt` is when a worker last claimed the job. For a job with the `Gave up before attempt` error, that is when the
+  worker gave up, not when the last real attempt ran. The crash or outage came **before** it, possibly long before if
+  the worker was down in between. Search the log backwards from `StartedAt`.
 - If it ends with `Its work could not record the failure: ...`, the job's work may still look as if it is running. For
   a cycle, that means a cycle still `Running`. Check the cycle named in `Payload`.
 - Jobs dead-lettered before this release say `Failed before F1.3 stored job errors; see the worker log around
@@ -70,9 +81,10 @@ LIMIT 50;
 1. **Find the cause** from `LastError` and the log lines with the same `JobId`. The payload names the work by id only,
    for example `{"cycleId":"..."}`.
 2. **Fix the cause.** That might be a code fix, configuration, or a broken external site or service.
-3. **Re-run the work.** For a cycle, the user starts a new cycle for the posting. The dead-lettered cycle is already
-   `Failed(Unexpected)`.
+3. **Re-run the work.** For a cycle, the user starts a new cycle for the posting. The old cycle is `Failed(Unexpected)`,
+   or still `Queued` or `Running` if the job was dead-lettered at once. An old cycle that is still open does not stop the
+   user from starting a new one.
 
-   Do not set a dead-lettered cycle job back to `Queued`. Its cycle has finished, so the worker would just close the job
-   as `Succeeded` without doing anything.
+   Do not set a job whose cycle is `Failed(Unexpected)` back to `Queued`. Its cycle has finished, so the worker would
+   just close the job as `Succeeded` without doing anything.
 4. **Leave the row as it is.** Dead letters are the record of what failed. There is no clean-up job yet.

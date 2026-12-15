@@ -131,7 +131,8 @@ public sealed partial class BackgroundJobProcessor(
 
     /// <summary>
     /// What a dead-lettered or retried job records as its error (F1.3-AC2): the type and message of the exception and of
-    /// each inner one, never a stack trace (that goes to the log), cut to <see cref="BackgroundJob.MaxErrorLength"/>.
+    /// each inner one, never a stack trace (that goes to the log), as text PostgreSQL can store and cut to
+    /// <see cref="BackgroundJob.MaxErrorLength"/>.
     /// </summary>
     public static string Describe(Exception exception)
     {
@@ -159,8 +160,34 @@ public sealed partial class BackgroundJobProcessor(
         $"Gave up before attempt {job.Attempt}: the worker crashed or lost the database before it stored how attempt "
         + $"{job.Attempt - 1} ended." + (job.LastError is { } last ? $" Last stored error: {last}" : string.Empty));
 
-    private static string Shorten(string error) =>
-        error.Length <= BackgroundJob.MaxErrorLength ? error : string.Concat(error.AsSpan(0, BackgroundJob.MaxErrorLength - 3), "...");
+    /// <summary>
+    /// Makes an error storable: PostgreSQL refuses a NUL character and half a surrogate pair, and an error it refuses would
+    /// defer its job again and again. NULs are dropped, a half pair becomes U+FFFD, and the cut never splits a pair.
+    /// </summary>
+    private static string Shorten(string error)
+    {
+        var text = new StringBuilder(error.Length);
+        foreach (var rune in error.EnumerateRunes())
+        {
+            if (rune.Value != 0)
+            {
+                text.Append(rune);
+            }
+        }
+
+        if (text.Length <= BackgroundJob.MaxErrorLength)
+        {
+            return text.ToString();
+        }
+
+        var length = BackgroundJob.MaxErrorLength - 3;
+        if (char.IsHighSurrogate(text[length - 1]))
+        {
+            length--;
+        }
+
+        return text.ToString(0, length) + "...";
+    }
 
     private async Task RequeueRunningAsync(CancellationToken stoppingToken)
     {
@@ -238,11 +265,11 @@ public sealed partial class BackgroundJobProcessor(
     /// The one place that knows what each job type runs (JF-28 review N3).
     /// </summary>
     /// <exception cref="FormatException">The payload does not name the job's work.</exception>
-    /// <exception cref="NotSupportedException">The job's type has no handler.</exception>
+    /// <exception cref="NotSupportedException">This build does not know the job's type.</exception>
     private static Work WorkOf(ClaimedJob job) => job.Type switch
     {
-        BackgroundJobType.Cycle => CycleWork(CycleJob.ReadCycleId(job.Payload)),
-        _ => throw new NotSupportedException($"Background job type {job.Type} has no handler."),
+        nameof(BackgroundJobType.Cycle) => CycleWork(CycleJob.ReadCycleId(job.Payload)),
+        _ => throw new NotSupportedException($"Background job type '{job.Type}' has no handler in this worker."),
     };
 
     private static Work CycleWork(Guid cycleId) => new(
@@ -342,29 +369,29 @@ public sealed partial class BackgroundJobProcessor(
     private static partial void LogRequeued(ILogger logger, int count);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Background job {JobId} ({Type}) stopped with the worker; it is back in the queue and the attempt does not count")]
-    private static partial void LogReleased(ILogger logger, Guid jobId, BackgroundJobType type);
+    private static partial void LogReleased(ILogger logger, Guid jobId, string type);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Background job {JobId} ({Type}) lost the database on attempt {Attempt}; it resumes once the database answers")]
-    private static partial void LogDeferred(ILogger logger, Exception exception, Guid jobId, BackgroundJobType type, int attempt);
+    private static partial void LogDeferred(ILogger logger, Exception exception, Guid jobId, string type, int attempt);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Background job {JobId} ({Type}) failed on attempt {Attempt} of {MaxAttempts}")]
-    private static partial void LogAttemptFailed(ILogger logger, Exception exception, Guid jobId, BackgroundJobType type, int attempt, int maxAttempts);
+    private static partial void LogAttemptFailed(ILogger logger, Exception exception, Guid jobId, string type, int attempt, int maxAttempts);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Background job {JobId} ({Type}) runs attempt {Attempt} at {NextRunAt}")]
-    private static partial void LogRetrying(ILogger logger, Guid jobId, BackgroundJobType type, int attempt, DateTimeOffset nextRunAt);
+    private static partial void LogRetrying(ILogger logger, Guid jobId, string type, int attempt, DateTimeOffset nextRunAt);
 
     // The operator's signal (F1.3-AC2) until the F1.5 baseline ships logs; the row in background_jobs holds the same error.
     [LoggerMessage(Level = LogLevel.Error, Message = "Background job {JobId} ({Type}) is dead-lettered after {Attempts} attempts: {Error}")]
-    private static partial void LogDeadLettered(ILogger logger, Exception? exception, Guid jobId, BackgroundJobType type, int attempts, string error);
+    private static partial void LogDeadLettered(ILogger logger, Exception? exception, Guid jobId, string type, int attempts, string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The failure of background job {JobId} ({Type}) could not be recorded on its work yet; it is given up again once the database answers")]
-    private static partial void LogFailureNotRecordedYet(ILogger logger, Exception exception, Guid jobId, BackgroundJobType type);
+    private static partial void LogFailureNotRecordedYet(ILogger logger, Exception exception, Guid jobId, string type);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The failure of background job {JobId} ({Type}) cannot be recorded on its work; the job is dead-lettered anyway")]
-    private static partial void LogFailureNotRecorded(ILogger logger, Exception exception, Guid jobId, BackgroundJobType type);
+    private static partial void LogFailureNotRecorded(ILogger logger, Exception exception, Guid jobId, string type);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Background job {JobId} ({Type}) could not be moved to {State}; it stays running and is put back once the database answers")]
-    private static partial void LogCloseFailed(ILogger logger, Exception exception, Guid jobId, BackgroundJobType type, BackgroundJobState state);
+    private static partial void LogCloseFailed(ILogger logger, Exception exception, Guid jobId, string type, BackgroundJobState state);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The job queue could not be read; trying again in {Delay}")]
     private static partial void LogQueueUnavailable(ILogger logger, Exception exception, TimeSpan delay);
